@@ -1,58 +1,49 @@
 # Independent review jury
 
-Use when several reviewers evaluate the same artifact or evidence pack. The caller supplies domain criteria and required report shape.
+Use when several reviewers evaluate the same artifact or evidence pack, or when running post-revision verification rounds. The caller supplies domain criteria and required output shape.
 
-## Freeze the review inputs
+## Freeze inputs and isolate workspaces
 
-1. Assemble the protocol, artifact/pack, and required source assets. Verify load-bearing facts, record unavailable evidence before launch, and hash-deduplicate multi-file corpora per [../SKILL.md](../SKILL.md).
-2. Create a manifest recording revision, input paths, SHA-256 hashes, expected reviewer slots, allowed sources/tools, and output paths.
-3. Strip prior ranks, desired verdicts, prior numeric marks, and other reviewers' reports from blind-review inputs. A targeted fix check may include earlier findings per [round2-pack-checklist.md](round2-pack-checklist.md), and a mark-free revision changelog (what changed and why) may stay in the pack to focus on the delta without anchoring totals. Keep prior numeric marks out of every pack.
+1. Assemble the protocol, artifact/pack, and required originals (summaries are insufficient when verification requires source text). Verify load-bearing facts, record unavailable evidence, and hash-deduplicate multi-file corpora per [../SKILL.md](../SKILL.md).
+2. Write a manifest recording revision ID, input paths, SHA-256 hashes, expected reviewer slots, allowed sources/tools, and output paths.
+3. Strip prior ranks, desired verdicts, prior numeric marks, and other reviewers' reports from blind-review inputs. Keep prior numeric marks out of every pack (a mark-free revision changelog may remain in targeted checks to focus on the delta without anchoring totals).
 
-Keep common criteria and evidence identical across reviewers. Declare complementary lenses in the common protocol and place worker-specific output paths in the dispatch envelope outside the hashed core. Build probe-specific briefs from one common hashed core with only the probe section differing per reviewer, and verify copied packs hash-identical before launch.
+Keep common criteria and evidence hash-identical across reviewers. Put worker-specific output paths in the dispatch envelope outside the hashed core; build probe-specific briefs from one common hashed core with only the probe section differing.
 
-## Plan-level review (artifact not yet built)
+Give each seat a fresh directory under the system temporary directory per [dispatch.md](dispatch.md). After admission, archive canonical reports, the input revision/manifest, and provenance in the main project before removing temporary directories. Disclose unresolved isolation limits (`cwd` alone does not block external tools or injected context). Scan returned reviews for out-of-pack memory leaks (`versus round N`, recalled prior scores) from tools with persistent local memory; disclose any found and weight that seat's findings over its totals.
 
-When reviewing a plan or blueprint, score predicted-if-built performance with ranges and confidence, treating promised components as unverified design sufficiency rather than present defects. Prime the panel to attack the synthesis layer: convergence illusion (generators sharing a blind spot), mechanical grafting without coherence, and citation claims exceeding registry rows. Weight buildability heavily — a design that cannot be built inside the remaining window is a present-tense defect regardless of rubric fit.
+## Launch, provenance, and calibration
 
-- **Stance debate (strategic questions above the defect layer):** When asking whether patching can cross a grade boundary or whether the cap is structural, dispatch a separate stance debate instead of a defect-review panel. Assign each seat a named position (`restructure` / `targeted-repair` / `re-presentation`), require a direct verdict on the headline question plus a written self-correction trigger for when that stance fails, and keep verdicts separate from scored panels. Convergence across opposed stances is strong evidence; divergence localizes the decisive factual claim.
-- **Structure deconstruction:** When scored rounds converge without questioning architecture, dispatch a budget-neutral deconstruction constrained to structural facts (unmarked sections, lettered headings): each seat maps every paragraph's argumentative function, states the through-line in one sentence, lists strain points (buried ledes, orphaned setups, equal billing for unequal findings, Discussion reporting results omitted from Results, restating conclusions), proposes 2–3 honestly ranked alternatives (defending the current structure if best), and returns a verdict. Recompute counts under the declared unit before re-embedding relocated evidence so mislabeled denominators (mentions vs passages) do not migrate silently.
+Dispatch the concurrency-budgeted batch before waiting ([dispatch.md](dispatch.md)). Record reviewer slot, session ID, input revision, requested model, and observed model identity from receipts. Preserve canonical reports separately from transport receipts with one writer per output path.
 
-## Isolated task projects
+Admit outputs via [artifact-audit.md](artifact-audit.md). A report is provisional until its producer finishes; panel completion requires expected slots admitted or explicitly reported missing. Apply the declared budget to retries and extra seats. You MUST NOT silently substitute or expand a panel, because undisclosed substitutions distort provenance and calibration. Label any outage replacement as a new seat with its own calibration rather than reading its score as movement on the lost seat's scale.
 
-Create a fresh directory per independent reviewer/session under the system temporary directory (for example, `mktemp -d`), outside the main project tree unless the user specifies otherwise. Include only declared inputs and an output area, pass that directory as the subagent's `cwd`, and copy required PDFs, datasets, and source assets (summaries are insufficient when verification needs originals).
+When you authored the merge or synthesis, you MUST NOT score it in-session as an independent verdict, because the author is an interested party; dispatch any mark or band judgment to an isolated seat on the same frozen pack and present it alongside the others.
 
-After admission, save canonical reports, the input revision/manifest, and provenance in the main project's review records (preserving frozen inputs when needed for reproduction) and keep collected records out of active reviewers' inputs. Remove temporary directories only after sessions end and records are retained.
+## Reviewing revisions
 
-Use a fresh session for blind stages, excluding shared memory, prior verdicts, and undeclared retrieval using integration-supported controls where available. Disclose unresolved isolation limits (a separate `cwd` organizes inputs without restricting tools, absolute paths, or injected context). Because vendor CLIs with persistent local memory can recall earlier rounds even in fresh sessions, scan every returned review for out-of-pack references (`versus round N`, prior scores); disclose any found as an independence limitation and weight that seat's findings over its totals.
+Choose the pass purpose before preparing inputs and verify copied input hashes before launch and admission:
 
-For code review, the declared input project may be a repository snapshot; keep edits outside a review-only scope.
+| Pass purpose | Reviewer receives | Rules |
+|---|---|---|
+| Targeted fix check | Revised artifact, relevant earlier findings (no prior numeric marks), affected criteria | Report per-criterion movement (expect tighter calibration, not regression); you MUST NOT label this pass blind, because prior-finding exposure invalidates blind claims |
+| Fresh blind review | Revised artifact and authoritative criteria only (internal revision commentary stripped and logged) | Treat as independent assessment of the frozen revision |
 
-## Launch and preserve provenance
+- **No mixed revisions:** If a material factual error changes the pack after launch, mark the old revision and reports superseded, fix the source, and restart affected seats on one new revision. You MUST NOT mix revisions in one panel, because marks attach only to the frozen revision scored; label every score with its revision hash.
+- **Scope re-scoring:** Verify mechanical fixes in place; reserve fresh rounds for contested or analytic changes. Treat later reviewers on an unchanged revision as supplementary sensitivity checks appended to the original decision.
+- **Ground-truth pack sync:** Whenever a verified quote, count, or locator enters the revised draft, update the ground-truth evidence file in the same edit so reviewers do not flag valid additions as fabrications. Note working-document bookkeeping labels in the review brief, strip workflow-only labels (`provisional`, `pending`) from the final deliverable itself, and surface an unconfirmed input as the blocker instead of iterating prose when a residual objection reduces to it.
+- **Revision-specific checks:** Sweep prose, abstracts, and tables for stale numbers after any recount or unit change. Check whether fixes introduced defensive filler, unsupported premises, over-broad conclusions beyond sample/evidence bounds, or memory-written characterisations of newly added literature (verify newly cited prior work against local full text).
 
-Record reviewer slot, task/session ID, input revision, requested model, and observed model evidence from dispatch receipts and thread records rather than model self-description; distinguish verified identity from unresolved aliases and count underlying models rather than wrappers when claiming cross-model review.
+## Specialised panel modes
 
-Dispatch the current independent batch before waiting. Preserve canonical reports separately from transport receipts with one writer per output path (a worker-written report or complete dispatch output saved with its receipt can be canonical), keeping extraction provenance on conversion.
-
-Admit outputs via [artifact-audit.md](artifact-audit.md). A report is provisional until its producer finishes; panel completion requires expected slots admitted or explicitly reported missing. Apply the declared budget to retries and additional reviewers; you MUST NOT silently substitute or expand a panel, because undisclosed substitutions alter panel provenance and calibration. Label any mid-panel replacement (after quota exhaustion or outage) as a new seat with its own declared calibration, never reading its total as movement on the lost seat's scale (a strict-briefed substitute returns systematically lower totals that do not measure trajectory).
-
-When you authored the merge or synthesis, you MUST NOT score it in-session as an independent verdict, because the author is an interested party; dispatch any band or mark judgment to an isolated subagent on the same frozen pack and present it as one seat beside the others.
-
-## Revisions and supplementary evidence
-
-Verify copied input hashes before launch and admission. If a material factual error changes the pack after launch, preserve and mark the old revision and reports superseded, fix the source artifact, and restart the affected panel on one new revision with fresh sessions. You MUST NOT mix revisions as one panel, because marks attach only to the frozen revision scored; label every score with its revision, never presenting stale marks as verdicts on repaired text.
-
-Keep post-freeze coordinator source checks separate (revise the pack if they materially change evaluated facts; otherwise use them transparently to resolve factual disputes). Treat later reviewers on an unchanged revision as supplementary sensitivity checks: preserve the original decision and append new evidence and impact. A material verified error, new evidence, or changed user priority can justify a new adjudication revision; classify disagreements via [../SKILL.md](../SKILL.md).
+- **Plan-level review (artifact not yet built):** Score predicted-if-built ranges with confidence, treating promised components as design sufficiency rather than present defects. Probe convergence illusion, mechanical grafting, unsupported citations, and buildability inside the remaining window.
+- **Stance debate (strategic questions above defect fixes):** When deciding whether targeted patching suffices or structural redesign is needed, run a separate stance debate instead of a defect panel. Assign distinct stances (`restructure` / `targeted-repair` / `re-presentation`), require a headline verdict plus a written self-correction trigger, and keep verdicts separate from scored rounds.
+- **Structure deconstruction:** When scored rounds converge without questioning architecture, map each section or paragraph's argumentative function, state the through-line in one sentence, surface structural strain points (buried ledes, orphaned setups, late-introduced findings), and rank 2–3 concrete alternatives.
+- **Cold-read seat:** Whenever a jury predicts an external evaluator's score or grade on a submission-bound artifact, include one zero-context reader with no drafting rationale, target band, or prior rounds to test question-to-structure flow and undefined terms; if omitted, attach an explicit optimism caveat to numeric totals.
 
 ## Verification depth
 
-- **Contract and scripts:** Check the actual artifact against its declared contract, using deterministic scripts for structured data, calculations, or fragile repeated checks. Matching hashes prove equal inputs rather than factual correctness; repeating a validator never replaces source checks.
-- **Out-of-pack cross-checks:** Verify numeric or factual "passes" against authority documents reviewers did not receive (such as marker feedback); reviewer convergence proves shared inputs, not correctness.
-- **Registry fabrication checks:** Before upholding a "not found in registry" accusation, check identity-tolerant surname-comma patterns per [generative-jury.md](generative-jury.md).
-- **Quantified text-analysis disputes:** Recompute disputed counts, shares, or rarity claims under explicitly tightened and loosened definitions. If claim direction flips, withdraw the number as a dictionary artefact and keep the qualitative claim with anchor passages. When a number survives both definitions, state its term lists or generating rule in Methods at first use so strict seats can reproduce it.
-- **Interview-corpus lexical audits:** Normalize apostrophes per [artifact-audit.md](artifact-audit.md); check interviewer-turn contamination row by row (reporting where each hit lands inside the turn); verify directional side-claims unit by unit; report containment (every minority row carrying the majority marker) alongside marginals; match short surnames (`Tan`, `Lu`) with word boundaries; state whether counts measure mentions or units (two peer mentions in one passage = 2 mentions, 1 passage); check whether named concentration items exhaust the denominator (say `all N` rather than implying an empty remainder); and grep the artifact's own quoted exemplars under the declared dictionary before accepting an "N units lack feature" count.
-- **Ground-truth pack sync:** Update the ground-truth evidence file in the same edit as the artifact and brief panels on working-document labels per [round2-pack-checklist.md](round2-pack-checklist.md).
-- **Reviewer suggestions:** Apply the same evidence-directness test to improvement suggestions so a reviewer preference does not revert a verified fix.
-
-## Cold-read seat for submission-bound artifacts
-
-Add one zero-context cold-read seat whenever the jury predicts a human marker's grade on a submission-bound artifact: give it no drafting rationale, desired grade, or prior rounds, and ask it to restate the research question, each section's function, subheading-to-question mapping, and undefined terms. Panels without a cold-read seat over-index on micro-integrity and miss argument-flow failures; when omitted, attach an explicit optimism caveat to every numeric total the panel returns.
+- Use deterministic scripts for structured data, arithmetic, and repeated checks; matching hashes prove identical inputs, not factual truth.
+- Cross-check convergent factual "passes" against authority documents reviewers did not receive (such as official feedback or rubrics); agreement proves shared inputs, not correctness.
+- For disputed text or coding counts, recompute under tightened and loosened definitions: if the direction flips, withdraw the count as a dictionary artefact and keep the qualitative claim with anchor excerpts; otherwise state the generating rule and counting unit (e.g., mentions vs items/passages) explicitly at first use.
+- Check reviewer improvement suggestions with the same evidence-directness test so style preferences do not revert verified fixes.

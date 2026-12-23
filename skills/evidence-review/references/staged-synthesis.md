@@ -4,11 +4,18 @@ Use when independent analysis is needed before synthesis or selection (judgment,
 
 ## Parallel source work belongs to open-swarm
 
-Fan-out research (partitioning, worker task cards, receipts, evidence freeze) belongs to the `open-swarm` skill. When a question requires several independent workers gathering sources, run `open-swarm` and return here for admission, directness, synthesis, and any jury; gather directly only when one or two readers suffice.
+Fan-out research (partitioning, worker task cards, receipts, evidence freeze) belongs to `open-swarm`. When a question requires several independent workers gathering sources, run `open-swarm` and return here for admission, directness, synthesis, and any jury; gather directly only when one or two readers suffice.
 
-## Exposure control
+## Exposure control and coverage partitioning
 
-Set the question, evidence units, allowed exposure, and deliverable up front. Each task brief states inputs, allowed tools, scope, locators, and output contract. Keep prior preferences and other workers' interpretations out of independent stages, freezing inputs and outputs at boundaries that require independence.
+Set the question, evidence units, allowed exposure, material gaps, and deliverable up front. Each task brief states inputs, allowed tools, scope, locators, and output contract. Keep prior preferences and other workers' interpretations out of independent stages, freezing inputs and outputs at boundaries that require independence.
+
+Choose the coverage structure from the question rather than a preset template:
+- Use mutually exclusive, collectively sufficient (MECE) partitions when the question has a clean boundary and checking coverage gaps benefits from it.
+- Use overlapping perspectives when constructs (such as policy, context, and implementation) interact, or when probing supporting evidence, counterevidence, and boundary conditions.
+- For exploratory qualitative work or small corpora, allow themes to emerge first and audit gaps afterwards; add a separate adversarial worker only when counterevidence can change the inference.
+
+Distinguish retrieved, admitted, and used evidence whenever counts matter, and hash-deduplicate corpora before counting ([../SKILL.md](../SKILL.md)).
 
 ## Candidate-selection tasks
 
@@ -19,20 +26,14 @@ Set the question, evidence units, allowed exposure, and deliverable up front. Ea
 3. Inspect novelty, competitor, or overlap context only after freeze if blind discovery is needed (supply feasibility constraints up front).
 4. Return local assessments without declaring a global winner.
 
-For academic selection, use `references/question-multi-dataset.md` in the `academic-writing` skill. For independent artifact generation, use [generative-jury.md](generative-jury.md). Admit worker outputs via [artifact-audit.md](artifact-audit.md).
+For academic selection, use `academic-writing` → `references/question-multi-dataset.md`. For independent artifact generation, use [generative-jury.md](generative-jury.md). Admit worker outputs via [artifact-audit.md](artifact-audit.md).
 
-## Synthesis
+## Synthesis and adjudication
 
-Create separate method or domain lanes only where different evidence traditions need distinct validity checks. Cover all admitted findings or frozen candidates, verify load-bearing claims, merge duplicates, preserve missing evidence, and separate factual disputes from trade-offs. Record exclusions and criteria; size shortlists to the task.
+Create separate method or domain lanes only where different evidence traditions need distinct validity checks. Give competing lanes symmetric consideration rather than framing one lane as a challenge to an already chosen winner. Organize synthesis around themes, mechanisms, or tensions where appropriate (source inventories and citation audits may stay item-by-item). For literature synthesis, use [literature-evidence-integration.md](literature-evidence-integration.md).
 
-For literature, use [literature-evidence-integration.md](literature-evidence-integration.md). Give competing lanes symmetric consideration rather than framing one lane as a challenge to an already chosen winner.
-
-## Evaluation and adjudication
-
-When independent comparative judgment is needed, prepare a neutral pack with comparable evidence depth and use [review-jury.md](review-jury.md). Cross-model juries require verified model diversity; report any missing diversity or seat rather than implying the planned panel completed.
-
-Resolve disputes via [../SKILL.md](../SKILL.md). Return the requested synthesis, supported findings, and remaining uncertainty. For selection, add the recommendation, strongest alternative, trade-offs, and evidence that could change the decision (include a backup only when appropriate to the request), preserving legitimate methodological or value disagreements.
+When independent comparative judgment is needed, prepare a neutral pack with comparable evidence depth and use [review-jury.md](review-jury.md). Resolve disputes via [../SKILL.md](../SKILL.md). Return the requested synthesis, supported findings, and remaining uncertainty; for selection, include the recommendation, strongest alternative, trade-offs, and evidence that could change the decision (add a backup only when requested).
 
 ## Stop
 
-Finish when requested evidence units are covered, material claims are checked, required review outputs are admitted, and the requested synthesis is delivered. Record unresolved gaps rather than fabricating closure. Stop adding workers when they repeat coverage, budget is reached, or missing inputs require user/external action. Apply [review-jury.md](review-jury.md) for revised packs and supplementary reviewers.
+Finish when requested evidence units are covered, material claims are verified, required review outputs are admitted, and the requested synthesis is delivered. Record unresolved gaps rather than fabricating closure. Stop adding workers when coverage repeats, budget is reached, or missing inputs require user or external action.

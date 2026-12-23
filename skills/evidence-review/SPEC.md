@@ -2,34 +2,17 @@
 
 Support existing-artifact audits and independent staged evidence synthesis.
 The jury is a shared evaluation component, not a third mandatory pipeline.
-Keep shared evidence/adjudication rules in SKILL.md; pack/session revisions
-in review-jury; role-specific admission and recovery in artifact-audit.
-Domain references preserve methodological checks, not past assignment quotas.
+Keep shared evidence/adjudication rules in `SKILL.md`; pack freezing, revision rounds, and panel modes in `references/review-jury.md`; role admission, quote guards, and recovery in `references/artifact-audit.md`; host-agnostic transport in `references/dispatch.md`.
+Domain references preserve generalisable methodological checks, never single-assignment quotas, harness-specific commands, or local machine paths.
 
-Dispatch goes through the host's built-in subagent/thread tool. The user confirmed on 2026-09-13
-that isolated reviewer directories are each worker's task project; this
-specializes the dispatch guidance.
-Separate cwd alone does not certify isolation from injected context or tools.
-The user's default location is the system temporary directory, outside the
-main project tree. Admitted reports and reproducibility records are retained
-in the main project before temporary workspace cleanup.
+Dispatch uses the host's built-in subagent/thread tool or a configured cross-family dispatcher at runtime.
+Isolated reviewer directories default to the system temporary directory outside the main project tree. Separate `cwd` alone does not certify isolation from injected context or tools; retain admitted reports and reproducibility records in the main project before cleaning temporary workspaces.
 
-Validation: check the `skill-creator` structural validator (`quick_validate.py`),
-reference reachability and realistic audit/synthesis/recheck routes. Do not
-treat structural success or text walkthroughs as executed behavioral tests.
-Metadata lives under supported fields; preserve Hermes attribution and links.
-Do not create another canonical copy when changing host registration.
+Preserve Hermes attribution and links in `SKILL.md` frontmatter. Do not create a second canonical copy when changing host registration.
 
-Regression prompts:
-- Audit a supplied report: return supported findings, not a winner/backup.
-- Review one finished draft with two models: use existing-artifact review + jury.
-- Synthesize literature lanes without selection: return synthesis and uncertainty.
-- Select an academic RQ: derive constraints from the supplied brief.
-- Verify named fixes: show earlier findings; fresh blind review excludes them.
-- Dispatch independent reviewers: launch the budgeted batch before waiting.
-- Dispatch through the host built-in subagent/thread tool; cross-family seats go through t3 per dispatch.md. If neither the host tool nor t3 is available: disclose the dependency gap; no one-shot CLI fallback.
-
-Provenance: user-supplied skill-creator/skill-writer guidance, 2026-09-13 audit,
-and the user's isolated-project clarification govern this revision. Older
-single-case numeric quotas and worker-plugin recipes were narrowed or removed.
-No live worker-isolation certification was performed for this revision.
+Regression checks:
+- Audit a supplied report: return supported findings, not an unrequested winner/backup.
+- Review one finished draft with two models: use `single-panel-review.md` + `review-jury.md` + `dispatch.md`.
+- Synthesize literature lanes without selection: return synthesis, directness limits, and uncertainty (`staged-synthesis.md` + `literature-evidence-integration.md`).
+- Verify named fixes vs blind recheck: targeted checks expose earlier findings without prior numeric marks; fresh blind reviews exclude both (`review-jury.md`).
+- Dispatch independent reviewers: launch the budgeted batch before waiting; disclose dependency gaps if no independent dispatch tool exists rather than reviewing inline as if independent.

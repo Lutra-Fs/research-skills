@@ -1,146 +1,86 @@
 # Decision-support audit
 
-Read this only when the requested deliverable makes a consequential recommendation or candidate-specific eligibility/action judgment (from `open-swarm`, staged synthesis, or an existing-report audit). Write the result to `decision-audit.md` in the run or task directory. Evidence syntheses, literature reviews, factual maps, causal analyses, and descriptive comparisons skip this audit unless the user also asks what action to take.
+Read only when the deliverable makes a consequential recommendation or candidate-specific eligibility/action judgment (from `open-swarm`, staged synthesis, or an existing-report audit). Write the output to `decision-audit.md` in the run or task directory. Skip for evidence syntheses, literature reviews, factual maps, causal analyses, and descriptive comparisons unless the user also asks what action to take.
 
-The audit converts source-backed facts into candidate-applicable decisions; a single candidate action, go/no-go choice, or dominant route is valid.
+A single candidate action, go/no-go call, or dominant route is valid.
 
-## 1. Preserve the user decision policy
+## 1. User decision policy
 
-Create `## User decision policy` in `decision-audit.md`. Classify each load-bearing input before treating it as evidence:
-
-| Type | Meaning | Treatment |
-|---|---|---|
-| `user_constraint` | A boundary the user has chosen | Respect it unless impossible, unsafe, unlawful, or the user explicitly asks to challenge it |
-| `user_preference` | A value or trade-off weight | Use it in ranking; you MUST NOT present it as an external fact, because user weights are policy rather than evidence |
-| `supplied_fact` | A factual statement supplied by the user | Use as a planning input; label unverified when documents or current status control |
-| `external_claim` | A claim about policy, eligibility, markets, or third parties | Verify from the appropriate source before making it load-bearing |
-| `open_assumption` | A proposition neither fixed by the user nor established by evidence | Keep conditional and attach a verification action |
-
-Record the task-specific inputs in a nonempty table using this exact header:
+Create `## User decision policy` with a nonempty table classifying every load-bearing input before treating it as evidence:
 
 | Input | Type | Evidence status | Decision treatment |
 |---|---|---|---|
-| ... | one allowed type above | provided / verified / unverified / not_applicable | ... |
+| ... | `user_constraint` / `user_preference` / `supplied_fact` / `external_claim` / `open_assumption` | `provided` / `verified` / `unverified` / `not_applicable` | ... |
 
-Separate objective layers and time horizons: a route can stay inactive for the immediate objective while remaining valid long-term. If a user-set constraint conflicts with the stated objective, surface the trade-off and ask only when the conflict materially changes the plan; you MUST NOT silently override a user constraint, because policy boundaries belong to the user.
+- `user_constraint`: user-chosen boundary — respect unless impossible, unsafe, unlawful, or explicitly challenged; you MUST NOT silently override a user constraint, because policy boundaries belong to the user.
+- `user_preference`: value or trade-off weight — use in ranking; you MUST NOT present it as an external fact, because weights are policy rather than evidence.
+- `supplied_fact`: user-supplied fact — use as planning input; mark `unverified` when official documents or current status control.
+- `external_claim`: claim about policy, eligibility, markets, or third parties — verify before making load-bearing.
+- `open_assumption`: neither user-fixed nor verified — keep conditional with a named verification action.
 
-## 2. Price option value instead of maximizing it
+Separate objective layers and time horizons (a route may stay inactive now yet remain valid later). Surface constraint-vs-objective conflicts and ask only when they materially change the plan.
 
-Create `## Option status and carry cost`. Classify the actual candidate action and any meaningful alternatives supported by the task:
+## 2. Option status and carry cost
 
-| Status | Use when | Present action |
-|---|---|---|
-| `active` | Principal executable route inside the decision horizon | Commit the required work and checkpoints |
-| `hedge` | Independently reduces a major downside, is executable, and has acceptable carry cost | Maintain only the minimum evidence or action needed |
-| `monitor` | No material action is justified yet, while a named signal could change ranking | Observe the named signal at a bounded cadence |
-| `deferred` | May matter later, cannot or should not be exercised before a milestone/date | Take no active execution step; state the reactivation trigger |
-| `rejected` | Inapplicable, dominated, incompatible with user policy, or unjustifiably costly | Remove from the recommendation and state why |
-
-Record the result in a nonempty table using this exact header:
+Create `## Option status and carry cost` with a nonempty table classifying the candidate action and any genuinely supported alternatives:
 
 | Option | Objective / horizon | Status | Executable now / prerequisites | Carry cost | Benefit before next gate | Reactivation cost | Current action | Trigger |
 |---|---|---|---|---|---|---|---|---|
-| ... | ... | active / hedge / monitor / deferred / rejected | ... | ... | ... | ... | ... | ... |
 
-Include concrete carry costs (time, money, attention, identity dilution, deadline interference), reactivation cost after deferral, and exact reactivation or rejection-reversal triggers.
+Allowed statuses:
+- `active` — principal executable route inside the decision horizon (commit work and checkpoints).
+- `hedge` — independently reduces a major downside, executable now, justified carry cost (maintain minimum needed).
+- `monitor` — no active work yet, named signal could change ranking (observe at bounded cadence).
+- `deferred` — may matter later, not exercised before a milestone/date (no active execution budget; state reactivation trigger).
+- `rejected` — inapplicable, dominated, policy-incompatible, or unjustifiably costly (remove from recommendation and state why).
 
-You MUST NOT invent a second route merely to populate the table or recommend an active dual track merely because two routes remain imaginable, because spurious options distort execution budget and carry cost. Keep `active` and `hedge` options to routes with a credible near-horizon exercise path and downside protection that justifies carry cost; deferred options consume no current execution budget.
+Specify concrete carry costs (time, money, attention, identity dilution, deadline interference), reactivation costs, and exact reversal/reactivation triggers. You MUST NOT invent a second route to populate the table or recommend an active dual track for symmetry alone, because spurious options distort execution budget and carry cost.
 
-## 3. Audit state transitions
+## 3. State-transition audit
 
-Create `## State-transition audit` for every pathway whose stages change eligibility, rights, status, access, or risk:
+Create `## State-transition audit` for every staged pathway that changes eligibility, rights, status, access, or risk (or write `Not applicable: <reason>` if none applies):
 
 | Pathway | Current state | Required trigger or filing | Next state / effect | Controller | Evidence | Unknowns |
 |---|---|---|---|---|---|---|
 
-Include at least one data row whenever a staged pathway affects the recommendation; otherwise write `Not applicable: <reason>` under the heading instead of an empty table.
+Distinguish existence of a program/role from candidate eligibility; eligibility from invitation, selection, authorization, or admission; expression of interest from a filed application; qualification from registration, work rights, or an offer; pending application from granted protections; and external outcomes from user-controllable preparation. You MUST NOT compress multiple state changes into one arrow, because collapsing gates hides external blockers and ungranted rights.
 
-Distinguish at least:
+## 4. Load-bearing propositions
 
-- a program or role existing versus the candidate being eligible;
-- eligibility versus invitation, selection, authorization, or admission;
-- an expression of interest versus a filed application;
-- a qualification or assessment versus registration, employment permission, or an offer;
-- a pending application versus the rights or protections it actually creates;
-- an external outcome versus the user's controllable preparation action.
-
-You MUST NOT compress several state changes into one arrow, because collapsing gates hides external blockers and ungranted rights. Name the exact trigger, controller, effect, and unknowns.
-
-## 4. Audit load-bearing propositions
-
-A proposition is load-bearing when changing it could change the recommended route, status, deadline, cost, or fallback. Create `## Load-bearing propositions` with one row per proposition:
+A proposition is load-bearing when changing it could change the recommended route, status, deadline, cost, or fallback. Create `## Load-bearing propositions` with at least one task-specific row:
 
 | Recommendation or claim | External rule/evidence | Candidate fact required | Eligibility predicate / disqualifier | Applies? | Controllability | Deadline / sequence | Decision impact if wrong | Status |
 |---|---|---|---|---|---|---|---|---|
 
-Include at least one task-specific data row; a header-only table fails the pass condition.
+- `Applies?`: `yes` / `no` / `unknown` / `not_applicable`.
+- `Controllability`: `direct` (user completes it), `influenceable` (effort shifts odds), `external` (third-party approval, invitation, employer, market, or policy), or `unknown`.
 
-Allowed applicability values: `yes`, `no`, `unknown`, `not_applicable`.
+You MUST NOT write an external event as a user action, because the user cannot execute an external approval or invitation; replace promised outcomes with a controllable preparation step plus a fallback trigger.
 
-Allowed controllability values:
+## 5. Source precedence and recomputation
 
-- `direct` — the user can complete the action;
-- `influenceable` — effort changes odds without deciding the outcome;
-- `external` — invitation, approval, employer choice, market, or policy decision;
-- `unknown`.
+Apply default source precedence: (1) current official rule, regulator, or first-party program document; (2) primary data or authoritative professional guidance; (3) reputable secondary explanation; (4) community experience as a lead only. You MUST NOT let community anecdotes override a current official source without direct evidence that the official source is stale, inapplicable, or contradicted, because unverified anecdotes corrupt eligibility judgments. Verify both every benefit and its entry conditions.
 
-You MUST NOT write an external event as though it were a user action, because the user cannot execute an external approval or invitation. Replace promised outcomes with a controllable preparation action plus a fallback trigger.
+Independently recompute every load-bearing calculation and timeline from named inputs inside `decision-audit.md` (all points, credits, taxes, fees, experience, maintenance, exact date/age bands, prerequisite ordering, statutory minimum durations, and concrete carry costs; treat waiting for external approval as external). Resolve conflicting formulas from inputs rather than averaging them; you MUST NOT average conflicting calculations, because averaging produces a fabricated number.
 
-## 5. Apply source precedence and applicability
+## 6. Adversarial recommendation review
 
-Default source precedence:
+Have an independent reviewer attack the proposed recommendation on frozen evidence:
+- Which false premise reverses the ranking or option status?
+- Which user constraint or candidate disqualifier was ignored?
+- Which "low-cost" option hides maintenance, service, or opportunity cost, or stays active merely to look balanced?
+- Does the plan depend on an external event arriving by a chosen date, or confuse program existence with an executable pathway?
+- Is every downside fallback lawful, safe, and executable?
 
-1. current official rule, regulator, or first-party program document;
-2. primary data or authoritative professional guidance;
-3. reputable secondary explanation;
-4. community experience as a lead only.
+Update the recommendation, option statuses, scenario tree, and audit rows wherever the attack breaks a load-bearing premise; Red Team text that leaves a contradicted recommendation unchanged fails this gate.
 
-You MUST NOT let a rumor or community anecdote override a current official source without direct evidence that the official source is stale, inapplicable, or contradicted by another authoritative source, because unverified anecdotes corrupt eligibility judgments. For every benefit, route, permission, subsidy, or credential, verify both the benefit and its entry conditions.
-
-## 6. Recompute numbers and timelines
-
-Independently recompute every load-bearing calculation from named inputs and show the arithmetic or timeline in `decision-audit.md`.
-
-Check:
-
-- every point, credit, tax, fee, experience, and maintenance component is included;
-- age or date bands use an exact date when required, otherwise remain conditional;
-- prerequisites finish before downstream deadlines;
-- waiting for an invitation or approval is counted as external, never guaranteed;
-- scenarios respect minimum statutory or program durations;
-- option carry costs cite concrete support rather than claiming "near zero".
-
-If two workers or sources calculate different results, resolve from inputs before drafting; you MUST NOT average them, because averaging conflicting formulas produces a fabricated number.
-
-## 7. Run adversarial recommendation review
-
-Ask an independent reviewer to attack the proposed recommendation using frozen evidence:
-
-- Which premise, if false, reverses the ranking or option status?
-- Which user constraint or candidate-specific disqualifier was ignored?
-- Which apparently low-cost option has hidden maintenance, service, or opportunity cost?
-- Is a deferred route kept active only to make the plan look balanced?
-- Does the plan rely on an external event arriving by a chosen date?
-- Does the downside plan remain lawful, safe, and executable?
-- Did the evidence establish a pathway, or only show that an occupation, program, or product exists?
-
-Whenever the reviewer breaks a load-bearing premise, update the recommendation, option statuses, scenario tree, and audit rows; Red Team text that leaves a contradicted main recommendation untouched fails this gate.
-
-## 8. Pass condition
+## 7. Pass condition
 
 Start `decision-audit.md` with `Decision: PASS` only when:
+- user policy is separated from external evidence, and tables in sections 1, 2, and 4 have task-specific rows;
+- every `active`/`hedge` option has a near-horizon exercise path and justified carry cost, every `deferred` option has zero disguised active work plus a reactivation trigger, and every `rejected` option is removed;
+- every load-bearing state transition names trigger, controller, effect, and unknowns;
+- every proposition is verified or explicitly conditional, all `Applies? = no` items are removed, and every `unknown` has a verification action or fallback;
+- arithmetic and timelines reconcile, external outcomes carry trigger dates and executable fallbacks, and the final recommendation reflects all sustained adversarial findings.
 
-- user decision policy is separated from external evidence;
-- user-policy, option-status, and load-bearing-proposition tables contain task-specific rows;
-- every `active` or `hedge` option has a near-horizon exercise path and justified carry cost;
-- every `deferred` option has no disguised active work and names a reactivation trigger;
-- every `rejected` option is removed from current recommendations;
-- all load-bearing state transitions name the exact trigger, controller, effect, and unknowns;
-- every proposition is verified or explicitly conditional;
-- all `no` applicability results are removed from the recommendation;
-- each `unknown` has a named verification action or fallback;
-- arithmetic and timelines reconcile;
-- external outcomes have trigger dates and executable fallbacks;
-- the final recommendation changed wherever adversarial review required it.
-
-Otherwise start the file with `Decision: REPAIR` and do not draft the final recommendation.
+Otherwise start the file with `Decision: REPAIR` and hold drafting until repaired.
