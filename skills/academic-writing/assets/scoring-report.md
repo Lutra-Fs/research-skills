@@ -26,8 +26,8 @@ One line under the table: who ties or splits and which criterion drives it.
 
 ## Finding ledger
 
-| Finding | Criterion | Location | As of | Outcome (applied / rebutted / parked) | Reason |
-|---|---|---|---|---|---|
+| Finding | Criterion | Location | Scope/text rebuttal | As of | Outcome (`applied` / `rebutted` / `parked`) | Reason |
+|---|---|---|---|---|---|---|
 
 ## Refutation table
 

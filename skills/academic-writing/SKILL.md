@@ -50,11 +50,25 @@ gate-state = %s"PASS" / %s"PASS WITH LIMITATION" / %s"BLOCKED" / %s"NOT APPLICAB
 - `BLOCKED`: missing or contradictory hard requirement; resolve or narrow scope and record.
 - `NOT APPLICABLE`: stage omitted with reason (e.g., when no explicit rubric exists, you MUST NOT invent criteria or marks).
 
-## Inline stage rules (`question`, `evidence`, `build`)
+## Inline stage rules
 
-- **`question`:** Separate candidate options, feasibility checks, and author/group choice, recording the chosen question/thesis, mapped matrix rows, required evidence types, and confirmed focus in `argument-map.md`. Test answerability and pre-committed stance against the real corpus/dataset within the word budget; reframe thin critical-review intersections as two evidence-supported strands meeting in implications (education essays take one theoretical backbone with other theories as tools). Treat an approved RQ as necessary but not sufficient for focus alignment: on a secondary dataset or non-default framing, confirm the marker's expected focus early and treat prior feedback like `"link to RQ unclear"` as a focus-alignment risk. Route discipline-specific practice artifacts (e.g., lesson plans) to the relevant domain skill and institution guide.
-- **`evidence`:** Turn rubric-backed question parts into evidence strands (excluding design/presentation criteria), inspect existing verified sources first, and delegate screening/full-text to `literature-review` (read its `SKILL.md` directly since it is manual) and `literature-cli`, logging corpus state, roles, weights, transfer limits, full-text status, and counterevidence into `argument-map.md`. For data tasks, pin the exact dataset file version, variables/excerpts, and computation; match source distribution and record generation for permitted synthetic data. Export the bibliography once from the reference manager (post-process per `references/latex-build.md`, or fall back to `literature-cli` JSONL with `PASS WITH LIMITATION`); derive any split section reference exports from that same verified corpus and exclude uncited/unread items. Treat NotebookLM syntheses as `argue` input (never draft prose), restrict `abstract-only` sources to background, separate document identity and DOI resolution from indexing status (absence from Crossref, DataCite, or DOAJ does not by itself invalidate a resolvable article), and keep practice frameworks (e.g., AITSL) in implications when justification requires peer-reviewed journals.
-- **`build`:** Render with the workspace's owner (`references/latex-build.md` for LaTeX; document skill for DOCX) using the required template/cover sheet; copy to a working file before rendering if the author's source file is open/locked or newer. Visually inspect headings, tables, figures, formulas, references, and page breaks (DOCX text extraction flattens formulas and skips images), count words under the matrix convention, and run `wlog.py build <file> --words N --rendered` (or `--no-render "<why>"`) to hash the artifact and log `gate build`. Earlier builds stay where workspace `AGENTS.md` files them.
+### `question`
+- Separate candidate options, feasibility checks, and author/group choice; record the chosen question/thesis, mapped matrix rows, required evidence types, and confirmed focus in `argument-map.md`.
+- Test answerability and pre-committed stance against the real corpus/dataset within the word budget; reframe thin critical-review intersections as two evidence-supported strands meeting in implications (education essays take one theoretical backbone with other theories as tools).
+- **Focus alignment:** An approved RQ is necessary but not sufficient. On a secondary dataset or non-default framing, confirm the marker's expected focus early, and treat prior feedback like `"link to RQ unclear"` as a focus-alignment risk.
+- Route discipline-specific practice artifacts (e.g., lesson plans) to the relevant domain skill and institution guide.
+
+### `evidence`
+- Turn rubric-backed question parts into evidence strands (excluding design/presentation criteria), check existing verified sources first, and delegate screening/full-text to `literature-review` (read its `SKILL.md` directly since it is manual) and `literature-cli`.
+- Log corpus state, source roles, weights, transfer limits, full-text status, and counterevidence into `argument-map.md`.
+- For data tasks, pin the exact dataset file version, variables/excerpts, and computation; match source distribution and log generation for permitted synthetic data.
+- Export the bibliography once from the reference manager (post-process per `references/latex-build.md`, or fall back to `literature-cli` JSONL with `PASS WITH LIMITATION`); derive any split section exports from that same verified corpus and exclude uncited/unread items.
+- Keep evidence boundaries intact: NotebookLM syntheses feed `argue` (never draft prose); `abstract-only` sources carry background only; absence from Crossref, DataCite, or DOAJ does not by itself invalidate a resolvable article; reserve practice frameworks (e.g., AITSL) for implications when justification requires peer-reviewed journals.
+
+### `build`
+- Render with the workspace's owner (`references/latex-build.md` for LaTeX; document skill for DOCX) using the required template/cover sheet; copy to a working file first when the author's source file is open/locked or newer.
+- Visually inspect headings, tables, figures, formulas, references, and page breaks (DOCX text extraction flattens formulas and skips images), then count words under the matrix convention.
+- Run `wlog.py build <file> --words N --rendered` (or `--no-render "<why>"`) to hash the artifact and log `gate build`; keep earlier builds where workspace `AGENTS.md` files them.
 
 ## Collaboration modes
 

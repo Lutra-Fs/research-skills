@@ -25,6 +25,7 @@ MARKING RULES
 - Penalise one defect once unless the rubric explicitly ties it to multiple criteria (explain each criterion-specific effect if so).
 - Classify each finding (incorrect / missing / unclear / not verifiable / stylistic preference) and severity (minor/local, moderate criterion-level, major criterion-level).
 - Judge the submitted artefact, not author intent or unsubmitted working files. Do not reward polish that misses the criterion, and do not penalise issues outside the rubric.
+- Separate claim-breaking or rubric-required defects from out-of-scope extensions (extra breadth, additional frameworks, or follow-up work beyond the stated scope and word budget); tag extensions `[calibration-note]` with zero deduction. Award top-band marks whenever the descriptor is genuinely met.
 - Apply the stated word-count convention; report ambiguity instead of fabricating a count. Apply section caps only when supported by the current rubric or explicit calibration.
 - Keep numeric scoring as a prediction with a plausible range and confidence.
 
@@ -45,8 +46,8 @@ Table: `Requirement | Evidence checked | Result | Grade impact` (word limit, str
 ## 4. Predicted Result
 Criterion subtotal check, predicted total `/ [[TOTAL_AVAILABLE]]`, plausible marker range, confidence (`high / medium / low`), and main uncertainty drivers.
 
-## 5. Strongest, Weakest & Strategic Recommendations
-Three strongest and three weakest features (each tied to a criterion and file location), followed by priority-ordered strategic recommendations (no line edits).
+## 5. Key Strengths, Confirmed Weaknesses & Strategic Recommendations
+Key strengths and confirmed material weaknesses (each tied to a criterion and file location; list only substantiated defects—"none" is valid when criteria are met), followed by priority-ordered strategic recommendations (no line edits).
 
 ## 6. Refutation Table
 Table: `Finding | Most vulnerable to | Would be refuted if` (findings vulnerable to missing files, extraction limits, counting ambiguity, or rubric interpretation).
