@@ -28,7 +28,7 @@ Use `nlm-skill` to create or select one notebook, upload the clean corpus, confi
 
 ## Retrieval passes
 
-Choose coverage angles per `evidence-review`'s `references/research-principles.md` (use MECE for clean partitions; allow overlapping lenses when themes emerge):
+Choose coverage angles per `evidence-review`'s `references/staged-synthesis.md` (use MECE for clean partitions; allow overlapping lenses when themes emerge):
 
 1. **Evidence map:** sources by strand, method, context, limitation, role.
 2. **Strand synthesis:** agreement/disagreement by method, population, and outcome.
@@ -43,7 +43,7 @@ Build a coverage/contradiction table (`strand | strong evidence | support & cont
 
 Deep-read 3–5 `anchor` sources (covering centrality, quality, methodological diversity, local relevance, and disagreement) into reading records per [`evidence.md`](evidence.md). Verify every central claim, statistic, quotation + page, method description, causal/general claim, and disputed conclusion in the original PDF. Mark unavailable full text `[⚠️ abstract-only]` and restrict it to background framing (you MUST NOT rest a central, numerical, quoted, or contested claim on an abstract-only source, because abstracts omit methods and limitations).
 
-Hand off candidate/selected/full-text/abstract-only counts, source-role and evidence-weight map, anchor records, coverage/contradiction table, strongest evidence and weakest link per strand, cautious-wording flags, unresolved gaps, and source-verified facts. For assignments, pass this handoff to `academic-writing`'s `argue` stage before drafting prose.
+Hand off candidate/selected/full-text/abstract-only counts, source-role and evidence-weight map, anchor records, coverage/contradiction table, strongest evidence and weakest link per strand, cautious-wording flags, unresolved gaps, and source-verified facts. For assignments, pass this handoff to `academic-writing`'s `plan` stage (`argument-map.md`) before drafting prose.
 
 ## Fallbacks
 

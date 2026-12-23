@@ -17,10 +17,10 @@ lit search "teacher administrative workload education policy" --source eric,trov
 
 ## Bilingual search
 
-When Chinese or other non-English scholarship matters, query both the target language and English using natural academic terminology in each language (avoid literal word-for-word translation). Load `opencli-usage` before running CNKI via `/usr/local/bin/opencli` (use absolute path when `/usr/local/bin` is absent from `PATH`):
+When Chinese or other non-English scholarship matters, query both the target language and English using natural academic terminology in each language (avoid literal word-for-word translation). Load `opencli-usage` before running CNKI via `opencli` (resolved through `PATH` or the host's configured install path):
 
 ```bash
-/usr/local/bin/opencli cnki search "教师信念 学生动机" --limit 15 -f json
+opencli cnki search "教师信念 学生动机" --limit 15 -f json
 ```
 
 If OpenCLI is unavailable in the current environment, run the remaining providers and explicitly report the Chinese-database coverage gap. Without a DOI, compare translated title, romanized authors, year, venue, and study design before treating two records as the same study.
@@ -36,6 +36,8 @@ Stop expanding when the selected corpus is saturated:
 5. New queries converge on already-held classics or duplicates.
 
 For assessed work, re-audit saturation against every rubric criterion, required issue, learner profile, and prescribed course text before closing search. Formal systematic or scoping protocols use their own predefined stopping rules.
+
+Screening is non-destructive: `lit exclude` sets a selection status, and every candidate record stays in `literature.sqlite` until synthesis selects the key sources per claim, because a source passed over for one strand can carry another.
 
 ## Deduplication
 

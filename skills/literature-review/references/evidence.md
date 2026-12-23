@@ -13,9 +13,11 @@ Weight each source against the specific claim it carries. Reading depth and sour
 
 Appraise methodology alongside source type: a narrow or outdated systematic review can carry lower weight than a well-matched empirical study, and a qualitative study can be primary evidence for lived experience.
 
+Source-type adjustments: consulting-firm reports (e.g. McKinsey) are attributed as industry estimates rather than empirical findings; in fast-moving fields such as computer science, preprints stay when explicitly marked as preprints or design proposals, while peer-reviewed studies carry the central claims; a commercial "best X" listicle is replaced with a scholarly or official source.
+
 ## Fitness under brief constraints
 
-Lock brief constraints first (`requirements.md` in `academic-writing`: date window, source types, local context, prescribed readings). High citation count overrides none of those constraints. Check:
+Lock brief constraints first (`requirements.md` in `academic-writing`: date window, source types, local context, prescribed readings). High citation count overrides none of those constraints, and a small set of strong core sources can legitimately be reused from different angles across sections. Check:
 
 - sample size and selection logic (for reviews: database coverage and search transparency)
 - author/institution concentration and self-citation

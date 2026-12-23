@@ -1,41 +1,15 @@
 # Output formats and citation rules
 
-Rendering, citation, and file-integrity mechanics for standalone reviews. For assessed assignments, `academic-writing` owns `build` (rendering/word counts) and `check` (submission compliance).
+Rendering, citation, and file-integrity mechanics for standalone reviews. For assessed assignments, `academic-writing`'s `check` stage owns rendering, word counts, and submission compliance.
 
 ## Output mode
 
 - **Inline (default):** Write the review directly in the chat response using APA 7th edition plain text (`(Author, Year)`, `Author (Year)`, `(Author1, Year; Author2, Year)`) unless another style is requested.
 - **File output:** Write files only when explicitly requested (`.tex`, `.bib`, `.docx`, PDF, export, or target path). For LaTeX, create `review.tex` and `references.bib` in the target project directory and use `\textcite{}` (narrative) and `\parencite{}` (parenthetical).
 
-## LaTeX project template
+## LaTeX projects
 
-Use `biblatex` with APA style unless another style is requested:
-
-```latex
-\documentclass[12pt, a4paper]{article}
-\usepackage[utf8]{inputenc}
-\usepackage[style=apa, backend=biber]{biblatex}
-\addbibresource{references.bib}
-
-\usepackage{geometry}
-\geometry{margin=1in}
-
-\usepackage{csquotes}
-
-\title{Literature Review: [Topic]}
-\author{[Author]}
-\date{\today}
-
-\begin{document}
-\maketitle
-
-[Review body with \textcite{} and \parencite{} commands]
-
-\printbibliography
-\end{document}
-```
-
-Compile and extract text via `academic-writing`'s LaTeX pipeline: read `academic-writing`'s `references/latex-build.md` (from the host's skills directory or sibling repo folder) and use its `.latexmkrc` (`latexmk`) and `scripts/latex_to_txt.py`. If that reference is absent, stop and report the missing owner rather than running bare `xelatex`/`biber` chains.
+Use `biblatex` with APA style unless another style is requested. Compile and extract text via `academic-writing`'s LaTeX pipeline: read its `references/latex-build.md` (from the host's skills directory or sibling repo folder) and follow its `latexmk` build and text-extraction workflow. If that reference is absent, stop and report the missing owner rather than running bare `xelatex`/`biber` chains.
 
 ## BibTeX entry format
 
@@ -50,13 +24,15 @@ Every cited paper requires a matching `.bib` entry:
   volume  = {1},
   number  = {2},
   pages   = {1--15},
-  doi     = {https://doi.org/10.xxxx/xxxxx},
+  doi     = {10.xxxx/xxxxx},
 }
 ```
 
+Write `doi` bare: `biblatex-apa` prepends `https://doi.org/` automatically when it renders the reference, so a full URL in the field prints doubled.
+
 ## APA 7 webpage and blog title conventions
 
-Reference-list titles of webpages, blogs, and standalone works use sentence case even when the original page uses title case (APA 7 §6.17): keep the words, capitalize only the first word, the first word after a colon, and proper nouns. Keep brand-official lowercase site names lowercase in italics (e.g. *dy/dan*). For bracketed prefixes like `[Updated] …`, strict APA lowercases what follows (`[Updated] will it hit the hoop?`), though capitalizing `Will` is an acceptable variant. Prefer live canonical URLs over dead-brand redirects (e.g. cite `classroom.amplify.com/activity/…` where `teacher.desmos.com/activitybuilder/custom/…` 301-redirects).
+Reference-list titles of webpages, blogs, and standalone works use sentence case even when the original page uses title case (APA 7 §6.17): keep the words, capitalize only the first word, the first word after a colon, and proper nouns. Keep a brand's official lowercase site name lowercase in italics. After a bracketed prefix such as `[Updated]`, strict APA keeps the next word lowercase; capitalizing it is an acceptable variant. Prefer the live canonical URL over a dead-brand redirect.
 
 ## File-integrity checklist
 
@@ -66,4 +42,4 @@ Before returning file output, verify:
 - Every cited work has a `.bib` entry with a stable citation key.
 - LaTeX projects compile cleanly when a TeX toolchain is available.
 
-For assessed assignments, return the artefact to `academic-writing` for its `build` and `check` stages.
+For assessed assignments, return the artefact to `academic-writing` for its `check` stage.
