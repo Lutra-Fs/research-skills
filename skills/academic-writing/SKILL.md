@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Academic Writing
 
-Gated stage pipeline for assessed or scholarly writing. Each stage has one completion gate (with rules inline or in its reference file) and logs its gate status to `writing-log.md` via `scripts/wlog.py`.
+Gated stage pipeline for assessed or scholarly writing (5 pre-submission stages + post-grade `feedback`). Each stage has one completion gate and logs its status to `writing-log.md` via `scripts/wlog.py`.
 
 ## Requirements language
 
@@ -24,13 +24,10 @@ In this skill and its references, `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, an
 | Stage | Read | Gate: done when |
 |---|---|---|
 | `brief` | `references/brief.md` | Every brief, rubric, and submission requirement has a `requirements.md` row with source and verification method |
-| `question` | Inline below (+ `references/question-multi-dataset.md` for multi-dataset choice) | One corpus-tested question/thesis is recorded with mapped matrix rows, required evidence types, and confirmed focus |
-| `evidence` | Inline below (`literature-review`, `literature-cli`) | Every central or contested claim has a full-text source with role, abstract-only background sources are marked, and bibliography is one exported file |
-| `argue` | `references/argue.md` | Claim-to-evidence map covers every criterion and section word budgets fit the permitted total under the brief's counting rule |
+| `plan` | `references/plan.md` (+ `references/question-multi-dataset.md` for multi-dataset choice) | One corpus-tested question/thesis with confirmed focus, full-text sources with roles, one exported bibliography, and a calibrated claim-to-evidence map fitting the word budget are recorded in `argument-map.md` |
 | `draft` | `references/draft.md`, `references/style.md` | Every mapped section has prose, every claim resolves to the bibliography, and post-edit verification passed after any prose pass |
-| `build` | Inline below (+ `references/latex-build.md` for LaTeX) | `wlog.py build <file> --words N` ran on the rendered artifact with `--rendered` or `--no-render` reason (also logs `gate build`) |
-| `check` | `references/check.md` | Every matrix row is verified or `n/a` against the current build hash (any unmet hard requirement → `BLOCKED`) |
-| `review` | `references/review.md` (+ `references/band-gap.md` if stuck one band below target) | Every criterion has a descriptor-anchored score, the cold-reader gate passed on multi-section work, and no confirmed material defect remains (parked defects keep recorded consequences and set `PASS WITH LIMITATION`) |
+| `check` | `references/check.md` (+ `references/latex-build.md` for LaTeX) | `wlog.py build <file> --words N` ran on the rendered artifact and every matrix row is verified or `n/a` against that build hash (any unmet hard requirement → `BLOCKED`; `--no-render` caps at `PASS WITH LIMITATION`) |
+| `review` | `references/review.md` (+ `references/band-gap.md` if stuck one band below target) | Every criterion has a descriptor-anchored score, the cold-reader gate passed on multi-section work, and no confirmed surviving material defect remains (parked defects keep recorded consequences and set `PASS WITH LIMITATION`) |
 | `feedback` | Institution skill's feedback guide | Every marker comment has a `(comment, next-task change, check)` row; predicted vs. actual criterion marks are saved to memory (`wlog.py note` if no memory tool) |
 
 Conditional references: `references/author-interview.md` (author-only items or `cowrite`/`defer` interviews), `references/group-work.md` (group/media tasks), `references/delegated-drafting.md` (delegating drafting or independent sub-tasks to another agent).
@@ -50,26 +47,6 @@ gate-state = %s"PASS" / %s"PASS WITH LIMITATION" / %s"BLOCKED" / %s"NOT APPLICAB
 - `BLOCKED`: missing or contradictory hard requirement; resolve or narrow scope and record.
 - `NOT APPLICABLE`: stage omitted with reason (e.g., when no explicit rubric exists, you MUST NOT invent criteria or marks).
 
-## Inline stage rules
-
-### `question`
-- Separate candidate options, feasibility checks, and author/group choice; record the chosen question/thesis, mapped matrix rows, required evidence types, and confirmed focus in `argument-map.md`.
-- Test answerability and pre-committed stance against the real corpus/dataset within the word budget; reframe thin critical-review intersections as two evidence-supported strands meeting in implications (education essays take one theoretical backbone with other theories as tools).
-- **Focus alignment:** An approved RQ is necessary but not sufficient. On a secondary dataset or non-default framing, confirm the marker's expected focus early, and treat prior feedback like `"link to RQ unclear"` as a focus-alignment risk.
-- Route discipline-specific practice artifacts (e.g., lesson plans) to the relevant domain skill and institution guide.
-
-### `evidence`
-- Turn rubric-backed question parts into evidence strands (excluding design/presentation criteria), check existing verified sources first, and delegate screening/full-text to `literature-review` (read its `SKILL.md` directly since it is manual) and `literature-cli`.
-- Log corpus state, source roles, weights, transfer limits, full-text status, and counterevidence into `argument-map.md`.
-- For data tasks, pin the exact dataset file version, variables/excerpts, and computation; match source distribution and log generation for permitted synthetic data.
-- Export the bibliography once from the reference manager (post-process per `references/latex-build.md`, or fall back to `literature-cli` JSONL with `PASS WITH LIMITATION`); derive any split section exports from that same verified corpus and exclude uncited/unread items.
-- Keep evidence boundaries intact: NotebookLM syntheses feed `argue` (never draft prose); `abstract-only` sources carry background only; absence from Crossref, DataCite, or DOAJ does not by itself invalidate a resolvable article; reserve practice frameworks (e.g., AITSL) for implications when justification requires peer-reviewed journals.
-
-### `build`
-- Render with the workspace's owner (`references/latex-build.md` for LaTeX; document skill for DOCX) using the required template/cover sheet; copy to a working file first when the author's source file is open/locked or newer.
-- Visually inspect headings, tables, figures, formulas, references, and page breaks (DOCX text extraction flattens formulas and skips images), then count words under the matrix convention.
-- Run `wlog.py build <file> --words N --rendered` (or `--no-render "<why>"`) to hash the artifact and log `gate build`; keep earlier builds where workspace `AGENTS.md` files them.
-
 ## Collaboration modes
 
 Set once at the end of `brief` via `wlog.py mode <name> "<why>"` after reading AI-use rules (if the brief forbids agent-written text, only `cowrite` is available). A mode change mid-assignment is a new `mode` entry with the reason.
@@ -77,8 +54,8 @@ Set once at the end of `brief` via `wlog.py mode <name> "<why>"` after reading A
 | Mode | Author stops | Use when |
 |---|---|---|
 | `auto` | Blocking `wait` or irreversible action only; other author-only items stay `wait` (final gate ≤ `PASS WITH LIMITATION`) | Own research or literature review permitted by brief |
-| `cowrite` | At `question`, `argue`, `draft`, and every author-only item | Author wants to co-shape thinking |
-| `defer` | Blocking `wait` immediately; otherwise one batch interview after `draft` and before `build` | Default when brief permits a full first pass |
+| `cowrite` | At `plan` (question/calibration), `draft`, and every author-only item | Author wants to co-shape thinking |
+| `defer` | Blocking `wait` immediately; otherwise one batch interview after `draft` and before `check` | Default when brief permits a full first pass |
 
 ## Decision and authority rules
 
@@ -95,10 +72,10 @@ Set once at the end of `brief` via `wlog.py mode <name> "<why>"` after reading A
 |---|---|---|
 | `writing-log.md` | Append-only ledger of gates, builds, notes, waits | Append via `wlog.py` only (you MUST NOT edit prior entries, because the log is an append-only audit trail; log superseding decisions as new entries) |
 | `requirements.md` | Requirements matrix (`assets/requirements-template.md`) | Written by `brief`; later stages update `Status` only |
-| `argument-map.md` | Question, evidence handoff, thesis, claim-evidence map, budgets (`assets/argument-map-template.md`) | Written by `question`, `evidence`, and `argue` via targeted edits |
+| `argument-map.md` | Question, evidence handoff, thesis, claim-evidence map, budgets (`assets/argument-map-template.md`) | Written by `plan` via targeted edits |
 | Review report | Scorecard & findings (`assets/scoring-report.md`) | One new file per reviewed build, named with first 8 chars of build hash |
 
 - **AI-use compliance:** Apply the brief's actual AI-use conditions at every stage (`references/brief.md` records them).
 - **Targeted edits:** Update work products with targeted edits; you MUST NOT rewrite whole files from memory, because full rewrites drop verified details and citations. Apply edits to one file one at a time, each against the file's current content: concurrent edits to one draft overwrite each other and leave both versions of a sentence.
-- **Hash-bound verdicts:** `check` and `review` verdicts bind to the recorded build hash; any edit to the candidate invalidates them until `build`, `check`, and `review` rerun.
+- **Hash-bound verdicts:** `check` and `review` verdicts bind to the recorded build hash; any edit to the candidate invalidates them until `check` (including `wlog.py build`) and `review` rerun.
 - **Owner delegation:** Delegate specialized work to owning skills: `literature-review` (screening/synthesis), `literature-cli` (search/full text/`literature.sqlite`), `zotero` (library/export), `sepia` or the installed prose/cadence skill (optional prose passes), `evidence-review` (panels/adjudication). If an owner skill is absent from host discovery, check the host's installed skills directory (or sibling folders in the same skills repository) for `<owner>/SKILL.md`; if absent on disk, stop and report the missing owner.

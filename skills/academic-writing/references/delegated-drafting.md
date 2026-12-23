@@ -11,7 +11,7 @@ frozen brief and verified source list: cross-paragraph progression is a
 whole-document property that post-hoc transitions cannot repair. Parallelise
 only work that leaves prose coherence intact—source gathering, citation
 verification, word-budget checks, independent whole-draft alternatives
-(`references/argue.md`), or genuinely independent deliverables (separately
+(`references/plan.md`), or genuinely independent deliverables (separately
 marked questions, appendices, standalone teaching files).
 
 Supply every writer with a frozen brief, exact scenario, section budgets,

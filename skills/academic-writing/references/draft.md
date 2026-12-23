@@ -1,15 +1,15 @@
 # Draft and Evidence Verification Pipeline
 
-Governs drafting between `argue` and `build`, plus evidence preservation across any optional prose pass. `references/argue.md` owns the claim-to-evidence map; `references/style.md` owns the academic register and genre profile.
+Governs drafting between `plan` and `check`, plus evidence preservation across any optional prose pass. `references/plan.md` owns the claim-to-evidence map; `references/style.md` owns the academic register and genre profile.
 
 ## The pipeline
 
-Precondition: re-verify calibration-pack facts against originals (`references/argue.md`, Calibration-pack integrity).
+Precondition: re-verify calibration-pack facts against originals (`references/plan.md`, Calibration-pack integrity).
 
 1. Draft from the calibrated `argument-map.md` (by argument function, applying `references/style.md`). Keep the introduction provisional while drafting the body, and finalise or re-sync the introduction and its **`argument roadmap`** once the body sections stabilise so every previewed part, theory, and **`brief term`** matches the finished argument.
 2. Verify central, numerical, quoted, methodological, and disputed claims against originals before any prose pass: you MUST NOT pass unverified claims into an external prose skill, because prose edits can obscure factual errors before they are checked.
 3. **Optional prose/cadence pass:** When permitted by the brief's AI policy and useful for tightening or cadence checks, delegate to the installed prose skill (`sepia` or a local academic prose skill), supplying `references/style.md` by absolute path as the academic venue profile. Skip for search strings, metadata tables, evidence matrices, logs, source lists, or clean drafts that need no pass.
-4. **Veto pass & post-edit check:** Reconcile proposed or applied prose edits against `argument-map.md` under the Preservation invariants below; revert any edit that alters claim strength, qualifiers, numbers, quotations, **`brief terms`**, or citation placement. Once prose and citation verification pass, proceed to any closing interview (`defer`) and then `build` for rendering.
+4. **Veto pass & post-edit check:** Reconcile proposed or applied prose edits against `argument-map.md` under the Preservation invariants below; revert any edit that alters claim strength, qualifiers, numbers, quotations, **`brief terms`**, or citation placement. Once prose and citation verification pass, proceed to any closing interview (`defer`) and then `check` for rendering and compliance.
 
 ## Preservation invariants
 

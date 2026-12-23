@@ -1,6 +1,6 @@
 # NLM-first research module
 
-Load when the selected, usable corpus has 10+ sources (or a large supplied corpus) and cross-source retrieval is the primary coordination bottleneck. For assessed assignments, enter after `academic-writing`'s `brief` and `question` stages pass, and hand outputs to its `argue` stage.
+Load when the selected, usable corpus has 10+ sources (or a large supplied corpus) and cross-source retrieval is the primary coordination bottleneck. For assessed assignments, enter during `academic-writing`'s `plan` stage (once `brief` passes and the question/focus is set) and hand outputs back into `argument-map.md`.
 
 ## Ownership
 

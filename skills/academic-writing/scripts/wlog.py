@@ -2,7 +2,7 @@
 """Append-only writing log for one assignment folder.
 
   wlog.py gate <stage> <STATE> "<note>"   record a stage gate
-  wlog.py build <file> --words N (--rendered | --no-render REASON)   freeze a build (computes sha256; also logs gate build)
+  wlog.py build <file> --words N (--rendered | --no-render REASON)   freeze a rendered build (computes sha256)
   wlog.py note "<decision>: <basis>"      record a decision or assumption
   wlog.py wait [--block] "<what the author must do>"   --block: later stages build on the answer
   wlog.py answer <wN> "<the author's answer>"   close a wait; N is its position in the log
@@ -13,7 +13,8 @@ Run from the assignment folder, or pass --dir. Entries are only ever appended.
 """
 import argparse, datetime, hashlib, pathlib, re, sys
 
-STAGES = ["brief", "question", "evidence", "argue", "draft", "build", "check", "review", "feedback"]
+STAGES = ["brief", "plan", "draft", "check", "review", "feedback"]
+LEGACY_STAGE_MAP = {"question": "plan", "evidence": "plan", "argue": "plan"}
 STATES = ["PASS", "PASS WITH LIMITATION", "BLOCKED", "NOT APPLICABLE"]
 MODES = ["auto", "cowrite", "defer"]
 LOG = "writing-log.md"
@@ -71,7 +72,12 @@ def status(folder):
     latest = {}
     for i, (stamp, kind, body) in enumerate(rows):
         if kind.startswith("gate "):
-            latest[kind[5:]] = (stamp, body, i)
+            raw_stage = kind[5:]
+            if raw_stage == "build":
+                continue  # legacy build gate superseded by build entry + gate check
+            stage = LEGACY_STAGE_MAP.get(raw_stage, raw_stage)
+            if stage in STAGES:
+                latest[stage] = (stamp, body, i)
     # a build file edited after its build entry makes check and review stale
     path, digest = build_file(rows)
     edited = False
@@ -82,7 +88,7 @@ def status(folder):
             print(f"warning   build file not found: {path}")
         elif hashlib.sha256(f.read_bytes()).hexdigest() != digest:
             edited = True
-            print(f"warning   {f.name} changed since the last build: rerun build")
+            print(f"warning   {f.name} changed since the last build: rerun wlog.py build and check")
     nxt = None
     for n, stage in enumerate(STAGES):
         if stage not in latest:
@@ -140,10 +146,8 @@ def main():
         f = pathlib.Path(a.file).expanduser()
         target = f if f.is_absolute() else folder / f
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        append(folder, "build", f"{f} | words={a.words} | sha256={digest}")
-        if a.rendered:
-            return append(folder, "gate build", f"PASS | {f.name}")
-        return append(folder, "gate build", f"PASS WITH LIMITATION | {f.name} not inspected: {a.no_render}")
+        render_flag = "rendered" if a.rendered else f"no-render={a.no_render}"
+        return append(folder, "build", f"{f} | words={a.words} | sha256={digest} | {render_flag}")
     if a.cmd == "answer":
         n = sum(1 for _, k, _ in entries(folder) if k == "wait")
         if not re.fullmatch(r"w[1-9]\d*", a.wid) or int(a.wid[1:]) > n:

@@ -6,7 +6,7 @@ Agent skills for evidence-grounded research and academic writing: gated assignme
 
 | Skill | Use it for |
 |---|---|
-| `academic-writing` | Gated stage pipeline (`brief` → `question` → `evidence` → `argue` → `draft` → `build` → `check` → `review` → `feedback`) with append-only hash-bound logging (`wlog.py`), LaTeX build templates, and PDF clean-text extraction. |
+| `academic-writing` | Gated stage pipeline (`brief` → `plan` → `draft` → `check` → `review` → `feedback`) with append-only hash-bound logging (`wlog.py`), LaTeX build templates, and PDF clean-text extraction. |
 | `evidence-review` | Auditing evidence-backed claims, verifying citation chains against primary sources, adjudicating independent reviewer panels, and running exposure-controlled staged synthesis. |
 | `literature-cli` | Searching scholarly databases, resolving DOIs/citations, fetching lawful full-text PDFs (with an example institutional adapter), and managing per-project `literature.sqlite` stores. |
 | `literature-review` | Rapid literature reviews: PICO/SPIDER framing, screening with explicit roles (`anchor`/`support`/`counter`/`context`), full-text acquisition ladders, GRADE-style appraisal, and thematic synthesis. |

@@ -22,7 +22,7 @@ Reconcile findings in `assets/scoring-report.md`'s finding ledger before editing
 
 ## Recheck loop
 
-Apply accepted edits with targeted replacements (check occurrence counts and re-read patched prose) → inspect the text diff and reverify touched numbers, qualifiers, citations, or inferences against originals → run an optional prose pass only on materially revised prose → rerun `build` and `check` → verify that each previously accepted defect is resolved on the changed criteria without reopening a full-paper score-chasing review (admit a new finding only if introduced by the edit or a genuine hard/rubric violation missed earlier). Stop when every surviving material defect is resolved or a user-owned blocker stops progress; claim in a repair note only changes present in the current file.
+Apply accepted edits with targeted replacements (check occurrence counts and re-read patched prose) → inspect the text diff and reverify touched numbers, qualifiers, citations, or inferences against originals → run an optional prose pass only on materially revised prose → rerun `check` (including `wlog.py build`) → verify that each previously accepted defect is resolved on the changed criteria without reopening a full-paper score-chasing review (admit a new finding only if introduced by the edit or a genuine hard/rubric violation missed earlier). Stop when every surviving material defect is resolved or a user-owned blocker stops progress; claim in a repair note only changes present in the current file.
 
 ## Cold-reader gate
 

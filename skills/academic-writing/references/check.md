@@ -1,6 +1,13 @@
-# Check: submission compliance
+# Check: build and submission compliance
 
-Run on the rendered candidate and complete submission package after `build` (see `SKILL.md` and `references/latex-build.md`).
+Render the file that will be submitted, pin its hash with `wlog.py build`, and verify compliance against that rendered candidate (never the editable source).
+
+## Build and render
+
+1. Render with the workspace's owner (`references/latex-build.md` for LaTeX; document skill for DOCX) using the required template or cover sheet; copy to a working file first when the author's source file is open/locked or newer.
+2. Open the rendered file and inspect headings, tables, figures, formulas, references, and page breaks (DOCX text extraction flattens formulas and skips images, so judge those from the render).
+3. Count words on the rendered file under the convention recorded in `requirements.md` (inclusions, exclusions, tolerance).
+4. Run `wlog.py build <file> --words N --rendered` once visually inspected, or `--no-render "<why>"` when visual inspection could not run (caps `gate check` at `PASS WITH LIMITATION`). Earlier builds stay where workspace `AGENTS.md` files them.
 
 ## Compliance matrix
 

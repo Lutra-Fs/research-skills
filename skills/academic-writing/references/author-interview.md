@@ -13,8 +13,7 @@ Use when a stage meets an author-only item, the mode is `cowrite`, or `defer` re
 
 | Stage | Ask only about | Recommended answer comes from |
 |---|---|---|
-| `question` | which candidate question or thesis to commit to; scope the author wants to exclude | the option the corpus can answer best |
-| `argue` | the strongest counterevidence the author accepts or rejects; which claim to hold back | the claim ladder in `argument-map.md` |
+| `plan` | which candidate question or thesis to commit to; scope to exclude; which counterevidence to accept/reject or claim to hold back | the option the corpus supports best and the claim ladder in `argument-map.md` |
 | `draft` | stance, voice and emphasis where the brief leaves a choice | the rubric descriptors |
 | any | experience, reflection, a group decision, submitting with a known unmet requirement | none: ask open, do not suggest content |
 
@@ -22,7 +21,7 @@ Use when a stage meets an author-only item, the mode is `cowrite`, or `defer` re
 
 1. Run `status`; treat each open `wait` as one interview item and merge duplicates.
 2. Interview the author in rounds.
-3. Apply answers with targeted edits, then run `build`, `check` and `review` on the completed candidate (any later edit changes the hash and invalidates those verdicts).
+3. Apply answers with targeted edits, then run `check` (including `wlog.py build`) and `review` on the completed candidate (any later edit changes the hash and invalidates those verdicts).
 4. Close the run only when `status` shows no open waits, or remaining ones are named as limitations in the final gate.
 
 ## Personal and reflective content
