@@ -1,0 +1,5 @@
+interface:
+  display_name: "Literature Review"
+  short_description: "Literature-review workflow: select, weigh and synthesise sources"
+policy:
+  allow_implicit_invocation: false

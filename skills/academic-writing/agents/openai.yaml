@@ -1,0 +1,6 @@
+interface:
+  display_name: "Academic Writing"
+  short_description: "Take an assignment from brief to marker feedback"
+  default_prompt: "Use $academic-writing to run this assignment from brief to review, in defer mode unless the brief forbids it."
+policy:
+  allow_implicit_invocation: false

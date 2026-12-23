@@ -1,0 +1,23 @@
+{
+  "name": "lutra-research",
+  "owner": {
+    "name": "Lutra-Fs"
+  },
+  "description": "Agent skills for academic writing, rapid literature reviews, evidence auditing, parallel multi-agent research, and local Zotero library management.",
+  "plugins": [
+    {
+      "name": "research-skills",
+      "source": "./",
+      "description": "Research and academic writing skills: gated assignment pipeline, rapid literature review, evidence and citation auditing, parallel research swarm, and Zotero Desktop local CLI.",
+      "category": "research",
+      "keywords": [
+        "research",
+        "academic-writing",
+        "literature-review",
+        "evidence-review",
+        "zotero",
+        "multi-agent"
+      ]
+    }
+  ]
+}

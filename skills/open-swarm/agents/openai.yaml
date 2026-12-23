@@ -1,0 +1,5 @@
+interface:
+  display_name: "Open Swarm"
+  short_description: "Parallel research swarm with review"
+policy:
+  allow_implicit_invocation: false

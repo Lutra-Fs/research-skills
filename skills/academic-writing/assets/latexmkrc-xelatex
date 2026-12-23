@@ -1,0 +1,11 @@
+# Build artifacts stay out of the LaTeX source folder.
+$out_dir = 'artifacts/build';
+$aux_dir = 'artifacts/build';
+$pdf_mode = 5;
+$xelatex = 'xelatex -interaction=nonstopmode -halt-on-error %O %S';
+$bibtex_use = 2;
+# Fail the build on any biber warning: a field the data model rejects is
+# dropped from the reference list without one, and a missing cite key prints
+# as the key itself while the build would otherwise pass.
+$biber = 'biber --validate-datamodel --dieonwarning --output-directory=artifacts/build %O %B';
+$clean_ext = '%R.aux %R.bbl %R.bcf %R.blg %R.fdb_latexmk %R.fls %R.log %R.out %R.run.xml %R.synctex.gz';

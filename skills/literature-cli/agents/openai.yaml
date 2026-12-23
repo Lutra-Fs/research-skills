@@ -1,0 +1,4 @@
+interface:
+  display_name: "Literature CLI"
+  short_description: "Search scholarly databases, fetch lawful full text, manage the literature database"
+  default_prompt: "Use $literature-cli to search for papers or get lawful full text for a DOI."

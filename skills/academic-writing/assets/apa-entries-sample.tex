@@ -1,0 +1,30 @@
+% Regression sample for latex-build.md "APA 7 references". Copy this file, its
+% .bib, assets/latexmkrc-pdflatex (as .latexmkrc) and assets/biblatex-dm.cfg
+% into a scratch directory, run `latexmk apa-entries-sample`, and compare the
+% eight labelled lines with that section. Expected: the five table rows, the bare
+% DOI, and the doubled prefix.
+\documentclass{article}
+\usepackage[american]{babel}
+\usepackage{csquotes}
+\usepackage[backend=biber,style=apa,natbib=true]{biblatex}
+\addbibresource{apa-entries-sample.bib}
+\usepackage{hyperref}
+\begin{document}
+Row 1, first as \verb|\textcite|: \textcite{aitsl2025}. Later: \parencite{aitsl2025}.
+
+Row 1, first as \verb|\parencite|: \parencite{oecd2024}. Later: \parencite{oecd2024}. \textcite{oecd2024}.
+
+Row 2: \parencite[slide 11]{doe2024}.
+
+Row 3: \parencite{chen2021}.
+
+DOI bare: \parencite{roe2020}.
+
+DOI with prefix: \parencite{roe2019prefixed}.
+
+Row 4: \parencite{nswguide}.
+
+Row 5: \parencite{nguyen2019}.
+
+\printbibliography
+\end{document}
