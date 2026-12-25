@@ -13,7 +13,7 @@ Write `plan.md` with:
 - acceptance criteria;
 - current facts versus missing facts;
 - requested deliverable contract, including every explicit output, count, comparison, scenario, and recommendation request (preserve requested scope without adding or suppressing routes to fit a template);
-- for consequential recommendations only, user-set decision policy and objective layers: keep constraints, preferences, supplied facts, external claims, and open assumptions as separate types;
+- for consequential recommendations only, the typed decision inputs of `evidence-review` `references/decision-support-audit.md` (`user_constraint`, `user_preference`, `supplied_fact`, `external_claim`, `open_assumption`);
 - evidence mode, cache inputs, global search cap, budget allocation, deadline, and expected report mode;
 - one task card per proposed partition.
 
@@ -45,7 +45,7 @@ Starting cuts for common question shapes (adapt, combine, or replace, and record
 | A decision or policy | One partition per stakeholder, or per option with its strongest case |
 | A disputed claim | Competing hypotheses, each with the evidence that would refute it |
 
-For an academic-literature partition, tell the worker to use the `literature-cli` skill's CLI for search and full text and to follow `literature-review`'s source roles, evidence weights, and shortfall order when selecting. The swarm stays the scheduling and evidence-integration layer.
+For an academic-literature partition, tell the worker to use the `literature-cli` skill's CLI for search and full text and to follow `literature-review`'s source roles, evidence weights, and full-text ladder when selecting; when judging construct, setting, population, and overlapping reviews, use `evidence-review`'s directness matrix and review-dependence gate (`references/literature-evidence-integration.md`) when available. The swarm stays the scheduling and evidence-integration layer.
 
 ## 2. Independent gate review
 
@@ -155,7 +155,7 @@ Keep accepted sources to roughly 12 or fewer unless the partition genuinely requ
 
 ## 5. Confidence rules
 
-Assign confidence to claims and sources based on evidence quality, never worker agreement. When `evidence-review` is available, use its directness matrix and review-dependence gate (`references/literature-evidence-integration.md`) to judge construct, setting, population, and overlapping reviews; without it, use the table below plus one rule: never label strong indirect evidence `verified_direct`.
+Assign confidence to claims and sources based on evidence quality, never worker agreement. Without `evidence-review`'s directness matrix (section 1), use the table below plus one rule: never label strong indirect evidence `verified_direct`.
 
 | Label | Requirement |
 |---|---|
@@ -174,7 +174,7 @@ For admission checks beyond the receipt footer (terminal task, complete ending, 
 When initial workers reach terminal status or the planned run boundary:
 
 1. Wait for harness completion evidence only until the planned boundary, without letting a non-load-bearing straggler block the run. At the boundary, cancel it if the harness supports cancellation; otherwise exclude later writes from frozen evidence and record the timeout in `runtime_anomalies`. If the worker wrote an artifact with a valid `## Worker receipt` (`Status: timed_out` or `failed`), record it in `state.json` `workers`; if it wrote no valid artifact, omit it from `workers` (`check.py` requires every `workers` entry to point to an existing receipt-bearing file), log any unverified query spend in `runtime_anomalies`, and test whether the remaining ≥2 workers still meet acceptance criteria.
-2. Read every evidence artifact directly rather than relying on packet summaries or transient notifications; for homogeneous records, index them mechanically before synthesizing.
+2. Read every evidence artifact directly; for homogeneous records, index them mechanically before synthesizing.
 3. Check schema, source keys, locators, source class, the accepted-source cap, and `## Worker receipt`. Accept a worker as `complete` only with both harness completion evidence and a valid artifact.
 4. Record each worker that produced a receipt-bearing artifact in `state.json` `workers` (`id`, `file`, `receipt`, `queries`). Reconcile `sum(workers[].queries) + coordinator_queries` with `search_used`. If totals mismatch or exceed `search_budget`, `check.py` fails `collected`; you MUST NOT hide the discrepancy or report the run as complete, because unverified or over-cap spend invalidates the budget audit (deliver the run as `partial` and disclose the exact anomaly).
 5. Note conflicts, applicability unknowns, calculations and timelines to recompute, missing disconfirming evidence, and retrieval degradation for the pack in section 8.

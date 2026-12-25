@@ -4,7 +4,7 @@ Read when evidence is frozen and you are ready to draft.
 
 ## 1. Pick the report mode
 
-Record `report_mode` in `state.json`. Research parallelism and writing parallelism are separate decisions; choose `multi_writer` only when chapters are genuinely independent.
+Record `report_mode` in `state.json`; writing parallelism is a separate decision from research parallelism.
 
 | Mode | Use when | Artifacts |
 |---|---|---|
@@ -14,7 +14,7 @@ Record `report_mode` in `state.json`. Research parallelism and writing paralleli
 
 ## 2. Decision audit (only when a recommendation is requested)
 
-If the deliverable recommends an action or judges a specific candidate's eligibility, set `high_stakes: true` and run the decision-support audit (`evidence-review` `references/decision-support-audit.md` when available) before drafting. Write the result to `decision-audit.md` starting with `Decision: PASS` and including a `## Load-bearing propositions` section (both checked by `check.py`); draft only after it passes. Skip this audit for evidence syntheses, literature reviews, and descriptive comparisons even on consequential topics.
+If the deliverable recommends an action or judges a specific candidate's eligibility, set `high_stakes: true` and run the decision-support audit (`evidence-review` `references/decision-support-audit.md` when available) before drafting. Write the result to `decision-audit.md` starting with `Decision: PASS` and including a `## Load-bearing propositions` section (both checked by `check.py`); draft only after it passes.
 
 ## 3. Outline and draft
 
@@ -40,24 +40,18 @@ Ask the reviewer to check for:
 
 - unsupported or dangling claims and citation mismatches;
 - source hierarchy and circular reporting;
-- applicability or eligibility mistakes when the deliverable judges a specific candidate;
 - arithmetic and timeline mismatches, and contradictions across sections;
-- external outcomes written as controllable actions;
-- invented routes or false alternatives, and options that contradict `decision-audit.md`;
-- Red Team findings that should change a recommendation;
+- agreement with `decision-audit.md` when present: candidate applicability and eligibility, controllability, requested routes and option statuses, and Red Team findings that should change the recommendation;
 - missing caveats, gaps or reference entries, and chapter seams in multi-writer drafts.
 
-On `FIX`, apply every required fix yourself, then launch a fresh one-shot reviewer (you MUST NOT send a follow-up to the first reviewer, because continuing the prior thread compromises independent recheck and fails `check.py`'s distinct-receipt check) with the frozen evidence, the fix-list, and the changed sections. It writes `review-recheck.md` starting with `Decision: PASS` or `Decision: FIX`; only `Decision: PASS` completes the stage. If no fresh reviewer is available or the recheck fails, leave `state` at `drafted` and disclose it. For a jury or heavier audit, use `evidence-review` (`single-panel-review.md`, `review-jury.md`); without that skill, the single reviewer and list above are the complete protocol (`check.py` verifies only the files and distinct receipts).
+On `FIX`, apply every required fix yourself, then launch a fresh one-shot reviewer (you MUST NOT send a follow-up to the first reviewer, because continuing the prior thread compromises independent recheck and fails `check.py`'s distinct-receipt check) with the frozen evidence, the fix-list, and the changed sections. It writes `review-recheck.md` starting with `Decision: PASS` or `Decision: FIX`; only `Decision: PASS` completes the stage. If no fresh reviewer is available or the recheck fails, leave `state` at `drafted` and disclose it. For a jury or heavier audit, use `evidence-review` (`references/single-panel-review.md`, `references/review-jury.md`); without that skill, the single reviewer and list above are the complete protocol (`check.py` verifies only the files and distinct receipts).
 
 ## 5. Before you run the checker
 
 Verify:
 
-- every factual claim in `final.md` traces to a frozen claim and source ID near the claim (beyond any bulk reference list);
-- every recommendation maps to a passed `decision-audit.md` row, and option statuses match it;
-- the report adds no unrequested routes or recommendations;
 - references are standalone and usable outside the run directory;
 - gaps that affect the decision are disclosed where they matter;
 - the process ledger states the real report mode, worker counts, receipts, and anomalies.
 
-Set `state` to `reviewed` in `state.json`, then run `scripts/check.py <run> --promote` (you MUST NOT write `done` directly into `state.json`, because only `check.py --promote` certifies a run after verifying all stage artifacts).
+Set `state` to `reviewed` in `state.json`, then run `python3 "<SKILL_ROOT>/scripts/check.py" <run> --promote` (you MUST NOT write `done` directly into `state.json`, because only `check.py --promote` certifies a run after verifying all stage artifacts).

@@ -1,5 +1,7 @@
 # Iteration findings
 
+Historical note: F-001, F-003 and F-005 record pre-v0.9 design history (the schema-v3 manifest era); the current contract is `SKILL.md` plus `scripts/check.py`.
+
 ## F-001: Preserve options selectively
 
 - Pattern: a successful high-stakes run equated optionality with keeping two routes active.

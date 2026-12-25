@@ -4,7 +4,7 @@ Use when independent analysis is needed before synthesis or selection (judgment,
 
 ## Parallel source work belongs to open-swarm
 
-Fan-out research (partitioning, worker task cards, receipts, evidence freeze) belongs to `open-swarm`. When a question requires several independent workers gathering sources, run `open-swarm` and return here for admission, directness, synthesis, and any jury; gather directly only when one or two readers suffice.
+Fan-out research (partitioning, worker task cards, receipts, evidence freeze) belongs to `open-swarm`. When a question requires several independent workers gathering sources, suggest `/open-swarm` for the user to launch and return here for admission, directness, synthesis, and any jury; gather directly only when one or two readers suffice.
 
 ## Exposure control and coverage partitioning
 

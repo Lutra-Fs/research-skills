@@ -27,16 +27,13 @@ If any required capability is absent, fall back to a single-agent workflow; you 
 
 ## Mapping common runtimes
 
-Map by capability:
-
 | Runtime shape | Executor | Execution receipt | Notes |
 |---|---|---|---|
 | Harness subagents (spawn/await) | one subagent per task card | the spawn/result record or task ID | Disable nested spawning where the host allows; the task card forbids delegation. |
 | Agent teams / shared task lists | one teammate per task card | the teammate's task or thread ID | Turn off teammate-to-teammate messaging and task claiming for research workers; otherwise rely on runtime-enforced coordination guarantees (see Coordination boundary). |
 | Workflow or job engines | one job per task card | the job/run ID | Capture the structured return at the artifact locator (a queued job is not completion evidence). |
-| Any other | any independent invocation | any opaque proof of invocation | If any of the five required capabilities is missing, fall back to a single-agent workflow. |
 
-Record the chosen mapping and its uncertainties in `plan.md` using capability semantics, keeping `state.json` receipts opaque rather than hard-coding vendor product names.
+Record the chosen mapping and its uncertainties in `plan.md` using capability semantics.
 
 ## Optional capabilities and fallbacks
 
@@ -46,10 +43,9 @@ Record the chosen mapping and its uncertainties in `plan.md` using capability se
 | cancellation | cancel a timed-out executor | exclude late output from frozen evidence and record the anomaly |
 | per-executor tool restrictions | enforce replay/refresh permissions in runtime | state that restrictions are advisory and audit receipts |
 | durable resume/events | reconcile from runtime state | reconstruct only from receipts and immutable artifacts |
-| direct executor messaging | leave disabled for the portable core | no loss; briefs are one-shot and self-contained |
 | shared filesystem | let executors write assigned files | capture the exact structured return into the assigned local artifact without semantic rewriting |
 
-Require harness completion evidence (not merely a file appearing on disk) and a durable artifact (not a chat notification); a successful synchronous structured return satisfies both when persisted losslessly.
+Require harness completion evidence (not merely a file appearing on disk) and a durable artifact (not a chat notification).
 
 ## Coordination boundary
 

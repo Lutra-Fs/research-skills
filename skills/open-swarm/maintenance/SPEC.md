@@ -27,9 +27,20 @@ Out: worker-to-worker messaging, recursive delegation, distributed-runtime machi
 
 ## Evaluation status
 
-- Replay of the 2026-08-18 career-benchmark run (single_writer, v0.5.1 era) through `check.py` after adding receipt footers, a recheck and an audit heading: passes and promotes; a dangling citation and a duplicate receipt each fail as intended.
+- Replay of the 2026-08-18 high-stakes decision benchmark run (single_writer, v0.5.1 era) through `check.py` after adding receipt footers, a recheck and an audit heading: passes and promotes; a dangling citation and a duplicate receipt each fail as intended.
 - `multi_writer` has no open-swarm run yet. A multi-agent product trace (10 research dimensions, 9 chapters in 4 dependency rounds, 1 review, 1 fix pass, 1 citation renumbering pass) informed the design; its private corpus must not be copied into the skill.
 - Maintenance fixtures: `evidence/working-set.md`, `evidence/holdout-set.md`, `evidence/findings-log.md`. No formal holdout run has happened; do not claim generalization.
+
+## Quota-safe iteration ladder (skill development)
+
+Default to `replay` whenever a saved corpus can test the change; a request to improve, debug, compare, or rerun the skill does not authorize `refresh` or `fresh` search. Climb only when the current tier cannot test the change:
+
+1. **Static check** — run `scripts/check.py` on saved runs and inspect instructions and state transitions (no agents, no search).
+2. **Offline replay** — test routing, audits, synthesis, reviewer behavior, and failure detection against saved traces/evidence without network search.
+3. **Targeted refresh** — run only the approved queries for facts whose staleness could change the result.
+4. **Fresh milestone benchmark** — one explicitly approved end-to-end run after a meaningful batch of changes.
+
+Workflow and historical failure evidence remain valid when a policy fact ages; refresh current policy, price, deadline, or availability only before relying on it in a present-day recommendation, and preserve the old snapshot for regression comparison.
 
 ## Change rules
 

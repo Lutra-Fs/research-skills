@@ -48,6 +48,11 @@ def decision(path):
     return m.group(1) if m else None
 
 
+def registered(key, registry):
+    """Exact token match: P1-S1 must not be satisfied by P1-S10."""
+    return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(key)}(?![A-Za-z0-9_-])", registry) is not None
+
+
 def has_section(text, heading):
     return re.search(rf"^##\s+{re.escape(heading)}\s*$", text, re.M) is not None
 
@@ -122,7 +127,7 @@ def check_frozen(run, st, err):
         if p.is_file():
             defined |= defined_keys(p.read_text(encoding="utf-8"))
     registry = text.split("## Source registry", 1)[-1] if has_section(text, "Source registry") else ""
-    missing = sorted(k for k in defined if k not in registry)
+    missing = sorted(k for k in defined if not registered(k, registry))
     if missing:
         err.append(f"frozen: sources defined in evidence but absent from registry: {missing[:8]}")
     st["_defined"] = defined
@@ -228,7 +233,7 @@ def main(argv):
     for stage in STAGES[: STAGES.index(claim) + 1]:
         if stage in CHECKS:
             CHECKS[stage](run, st, errors)
-    if st.get("runtime_anomalies") is None:
+    if not isinstance(st.get("runtime_anomalies"), list):
         errors.append("state.json: runtime_anomalies must be a list (empty if none)")
     if errors:
         print("FAIL")

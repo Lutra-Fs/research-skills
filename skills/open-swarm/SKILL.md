@@ -9,11 +9,9 @@ metadata:
 
 # open-swarm
 
-Domain-neutral, auditable multi-agent research pipeline with explicit stage artifacts, harness execution receipts, and independent verification.
-
 ## Requirements language
 
-In this skill and its references, `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, and `MAY` carry BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) only when capitalized. Ordinary workflow steps use plain English. Machine-parsed formats use ABNF ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with `%s` for case-sensitive literals ([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)); any rule left undefined in a grammar is free text understood by its name, and JSON structures follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259).
+In this skill and its references, `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, and `MAY` carry BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) only when capitalized. Machine-parsed formats use ABNF ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with `%s` for case-sensitive literals ([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)); any rule left undefined in a grammar is free text understood by its name, and JSON structures follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259).
 
 ## Stage pipeline
 
@@ -29,7 +27,7 @@ Each stage writes its exit artifacts into `<run-dir>`. `state.json` records the 
 | `collected` | Run one-shot workers in parallel (each writes one artifact + receipt footer); at most one refill wave | `evidence/P*.md` | `research-stage.md` |
 | `frozen` | Close evidence intake; build source registry, conflicts, gaps, insights | `evidence-pack.md` | `research-stage.md` |
 | `drafted` | Write report in chosen mode (+ decision audit when making a consequential recommendation) | `final.md` (+ `outline.md`, `chapters/`, `decision-audit.md` as required) | `report-stage.md` (+ `multi-writer.md` / `evidence-review`) |
-| `reviewed` | Separate executor audits `final.md` against `evidence-pack.md`; fresh executor rechecks after `FIX` | `review.md` (+ `review-recheck.md` after `FIX`) | `report-stage.md` |
+| `reviewed` | Separate executor audits `final.md` against `evidence-pack.md`; fresh executor rechecks after `FIX` | `review.md`, `draft-pre-review.md` (+ `review-recheck.md` after `FIX`) | `report-stage.md` |
 | `done` | Verify and promote | `state.json` updated by `check.py --promote` | — |
 
 ```bash
@@ -37,13 +35,11 @@ python3 "<SKILL_ROOT>/scripts/check.py" <run-dir>            # verify through cl
 python3 "<SKILL_ROOT>/scripts/check.py" <run-dir> --promote  # promote reviewed -> done
 ```
 
-Read each stage reference when that stage begins. If a required stage cannot be reached, leave `state.json` at the last verified stage and report the exact blocker (you MUST NOT report the run as complete, because an unverified stage leaves the process audit incomplete). `check.py` verifies process artifacts only; claim accuracy belongs to the independent reviewer.
+If a required stage cannot be reached, leave `state.json` at the last verified stage and report the exact blocker (you MUST NOT report the run as complete, because an unverified stage leaves the process audit incomplete). `check.py` verifies process artifacts only; claim accuracy belongs to the independent reviewer.
 
-## Run directory and `state.json`
+## `state.json`
 
-Layout: `request.md`, `plan.md`, `gate.md`, `evidence/P1.md…` (refills `P2R1.md…`), `evidence-pack.md`, `outline.md`, `chapters/C1.md…`, `decision-audit.md` (if required), `draft-pre-review.md`, `final.md`, `review.md`, `review-recheck.md`, `state.json`.
-
-`state.json` (`schema_version: 4`): `state`, `history`, `evidence_mode`, `search_budget`, `search_used`, `coordinator_queries`, `report_mode`, `high_stakes`, `receipts` (`gate`, `reviewer`, `recheck`), `workers` (`id`, `file`, `receipt`, `queries`), `writers` (`file`, `receipt`), `runtime_anomalies`.
+`state.json`: `state`, `history`, `evidence_mode`, `search_budget`, `search_used`, `coordinator_queries`, `report_mode`, `high_stakes`, `receipts` (`gate`, `reviewer`, `recheck`), `workers` (`id`, `file`, `receipt`, `queries`), `writers` (`file`, `receipt`), `runtime_anomalies`.
 
 ## Invariants
 
@@ -63,7 +59,7 @@ Layout: `request.md`, `plan.md`, `gate.md`, `evidence/P1.md…` (refills `P2R1.m
 |---|---|---|
 | **By question** | Heterogeneous investigation | Distinct questions with distinct source bases |
 | **By item shard** | Uniform task over many items | Disjoint shards, shared output schema, mechanical merge |
-| **By perspective** | Multiple lenses on one material | Route to `evidence-review` jury instead of `open-swarm` |
+| **By perspective** | Multiple lenses on one material | Route to `evidence-review` (`references/staged-synthesis.md`) instead of `open-swarm` |
 
 Fan out only after a separate gate reviewer writes `Decision: PASS` confirming: ≥2 units of one shape, every unit starts independently, zero filler/renamed siblings, and estimated critical-path latency (plus any single-agent impossibility such as context/state isolation) outweighs merge and verification cost. Name the critical-path unit; split an oversized outlier only if independence survives, otherwise disclose its serial latency. On `REJECT` or when no independent reviewer exists, you MUST NOT fan out (use a single-agent workflow), because unreviewed fan-out risks serial collapse and wasted search budget, and `check.py` rejects runs without an independent gate `PASS`.
 
@@ -71,4 +67,4 @@ Defaults: 3–5 initial partitions (hard cap 8 unless user expands; shard long l
 
 ## Handoff
 
-Return the Markdown deliverable (render to other formats via the owning document skill) plus a compact process ledger: worker outcomes (completed/partial/failed), refills, report mode, reviewer/recheck receipts and verdicts, `check.py` result, runtime anomalies, unresolved gaps, and assumptions. Use `evidence-review` when available for independent audits, juries, and mandatory decision audits.
+Return the Markdown deliverable (render to other formats via the owning document skill) plus a compact process ledger: worker outcomes (completed/partial/failed), refills, report mode, reviewer/recheck receipts and verdicts, `check.py` result, runtime anomalies, unresolved gaps, and assumptions.

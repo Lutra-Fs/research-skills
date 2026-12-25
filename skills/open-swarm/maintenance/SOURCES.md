@@ -1,6 +1,6 @@
 # SOURCES.md — open-swarm
 
-Provenance for the open-swarm skill. Lists only verified public sources and local observations. States what was explicitly excluded and the clean-source boundary.
+Provenance for the open-swarm skill. Lists only verified public sources and local observations. States what was explicitly excluded and the clean-source boundary. Every *Adopted* bullet below describes the version that first adopted the pattern, not the current runtime text; the Changelog records later replacements.
 
 ## Public sources
 
@@ -23,7 +23,7 @@ Provenance for the open-swarm skill. Lists only verified public sources and loca
 - Adopted (**general design principles only — no NVIDIA tool-specific capability is used**):
   - **Thin-router pattern** — a deep-research skill is a `SKILL.md` that routes intents and delegates, rather than rebuilding "retrieval, planning, synthesis, and citation logic inside each harness." → our "skill defines the contract; the host harness's native sub-agent primitive provides the mechanism."
   - **Intent classification before work** — an intent classifier decides depth; a clarifier resolves ambiguity before retrieval. → our gate (single-vs-fan-out before any work) + the optional ≤2 clarifying questions.
-  - **Integration via the host harness** — the harness loads the skill and delegates. → our "prefer native delegation (delegate_task / Task / …)."
+  - **Integration via the host harness** — the harness loads the skill and delegates. → our preference for the host harness's native delegation primitive.
 - **Not adopted (NVIDIA tool-specific, explicitly excluded):** the "AI-Q" server product, its enterprise data-sovereignty pipeline, its retrieval implementation, and its token/TTL handling. Our run limits and partial-results exit are justified independently (a personal run should be bounded), **not** derived from NVIDIA's product. NVIDIA defines no per-claim citation schema — the `[Sn]` source-key + per-claim finding schema in `SKILL.md` is our own design.
 
 ### 3. khazix-skills — hv-analysis SKILL.md (verified)
@@ -87,11 +87,11 @@ Provenance for the open-swarm skill. Lists only verified public sources and loca
   - **Conflict resolution done right:** the coordinator read the underlying evidence, found one worker had misread the brief, and resolved by inspection — *without* a verifier. → our **read-and-resolve → verifier-or-disclose** rule.
   - **Dependency-ordered fan-out** in the downstream writing stage. → informs the parallel-writing archetype documented (out-of-scope) in `SPEC.md`.
   - **Capacity guessing** (limits inferred from rule text). → our "read concurrency slots at runtime."
-- Not adopted: the run's domain content, its `/mnt/agents/...` file layout, or any internal tooling.
+- Not adopted: the run's domain content, its file layout, or any internal tooling.
 
 ### 6. Prior `open-swarm` skill files (refactor baseline)
 
-- Path: `~/.agents/skills/open-swarm/{SKILL.md, SPEC.md, SOURCES.md}` (prior versions)
+- Path: this repository's earlier `open-swarm` files (`SKILL.md`, `SPEC.md`, `SOURCES.md` at prior versions)
 - Status: this workspace's own files, read as the in-place refactor baseline.
 
 ### 7. Real Kimi swarm artifacts — local download (verified, locator local)
@@ -105,13 +105,13 @@ Provenance for the open-swarm skill. Lists only verified public sources and loca
 
 ### 8. Multi-platform benchmark and v0.4 execution regression (local, private)
 
-- Provenance label: a task-local private corpus captured from user-visible outputs for Kimi Agent Swarm, Gemini standard, Grok standard, ChatGPT Deep Research, Gemini Deep Research, and GPT-5.6 Sol Pro, plus the local open-swarm output and zcode root log.
+- Provenance label: a task-local private corpus captured from user-visible outputs for Kimi Agent Swarm, Gemini standard, Grok standard, ChatGPT Deep Research, Gemini Deep Research, and GPT-5.6 Sol Pro, plus the local open-swarm output and run log.
 - Locator policy: the corpus remains outside the reusable skill and contains personal task content. The skill stores only generic behavioural conclusions.
 - Observed:
   - the best decision outputs separated a general rule from candidate eligibility, controllability, deadlines, and fallback triggers;
-  - high source or agent counts did not predict correctness—one broad deep-research run retrieved relevant public-school material but still synthesized an invalid sponsorship escape;
+  - high source or agent counts did not predict correctness—one broad deep-research run retrieved relevant source material yet still synthesized a recommendation that contradicted it;
   - Kimi's visible run produced a strong artifact chain, while its scale and report length did not eliminate overconfident claims;
-  - the local v0.4 root log recorded five initial research workers followed directly by coordinator-written verification and report artifacts; no gate reviewer, refill, outline, chapter workers, or final reviewer actually ran;
+  - the local v0.4 run log recorded five initial research workers followed directly by coordinator-written verification and report artifacts; no gate reviewer, refill, outline, chapter workers, or final reviewer actually ran;
   - the local shared search provider produced substantial rate limiting under wide simultaneous fan-out;
   - a Red Team section that exposes a contradiction but does not repair the main recommendation is decorative, not a validation gate.
 - Adopted in v0.5:
@@ -143,38 +143,16 @@ Provenance for the open-swarm skill. Lists only verified public sources and loca
   - schema-v3 runs preserve the exact request and pre-review draft, reconcile query receipts, and disclose observed runtime anomalies.
 - Not adopted: any domain-specific conclusion, route ranking, career, policy, jurisdiction, or benchmark answer.
 
-## Explicit exclusions
-
-NOT accessed, NOT read, NOT used:
-
-- **`/app/.agents/skills/deep-research-swarm/`** — excluded. Not opened, not read, not copied from. If it exists in another environment, it was not consulted.
-
 ## Clean-source statement
 
-This is a **clean-source reimplementation with respect to hidden or proprietary implementation material**: no original source code, hidden skill instructions, private reasoning trace, tests, or generated implementation artifacts from `/app/.agents/skills/deep-research-swarm/` were inspected or used.
-
-- Basis: (a) the public sources above, (b) user-visible product behavior and user-owned outputs, and (c) this project's own earlier local skill files.
-- Boundary: observable outputs are requirements and evaluation evidence, not implementation evidence. They may justify outcome-level gates, but not copying wording, schemas, prompts, algorithms, thresholds, or code from an unseen system.
-- Legal/process precision: this was not a formal two-team clean-room procedure with an independently authored specification and isolated implementation team. The accurate claim is therefore **clean-source reimplementation**, not proof of formal clean-room isolation or feature parity.
+A proprietary `deep-research-swarm` skill present in another environment was **not** accessed, read, or copied from; none of its source code, hidden instructions, private traces, tests, or generated artifacts were inspected. This skill is therefore a **clean-source reimplementation**: based on (a) the public sources above, (b) user-visible product behavior and user-owned outputs, and (c) this project's own earlier files. Observable outputs are requirements and evaluation evidence, not implementation evidence — they justify outcome-level gates, not copying wording, schemas, prompts, algorithms, thresholds, or code. This was not a formal two-team clean-room procedure, so the claim is clean-source reimplementation, not proof of isolation or feature parity.
 
 ## Changelog
 
+- 2026-08-11 — v0.2.0–v0.5.1: research-only refactor of the earlier skill into this `SOURCES.md`; NVIDIA, khazix and Reddit sources verified (private chat URL replaced by a non-resolving label; NVIDIA tool-specific capability stripped); scope widened to research + report writing with the `[P{n}-S{m}]` citation namespace and inline coordinator fixes; benchmark-driven reliability rewrite (manifest/state machine and validator, applicability evidence, high-stakes decision audit, bounded refill, adaptive concurrency, conditional report fan-out, independent final review); v0.5.1 made replay the default for skill regression with one global query budget. No external source was added after v0.3.2.
+- 2026-08-19 — v0.6.0–v0.7.0: generalized execution feedback without retaining domain conclusions — typed decision inputs, option carry-cost/status lifecycle, artifact-first one-shot children, fresh-reviewer recheck after `FIX`, exact request and pre-review snapshots, runtime-anomaly disclosure, query-receipt reconciliation; removed the overdesigned `task_mode` in favour of the user's explicit deliverable shape; adopted critical-path, straggler, immutable-collection and skill/runtime-boundary lessons from two public commentaries (no vendor scale or benchmark numbers); made the protocol harness-agnostic (required capability gate, adapter-neutral terms, two-unit fan-out minimum). No new external source was used beyond those two commentaries.
+- 2026-09-26 — v0.7.2: precision pass against skill-authoring rules (heading/version, quota and report-mode deduplication, one dead validator branch removed). No behavioral contract or command surface changed.
 - 2026-10-02 — local audit repair: initial and refill source definitions both participate in citation validation; map/final keys without evidence definitions fail. Maintenance-only records are [working set](evidence/working-set.md), [holdout set](evidence/holdout-set.md), and [findings log](evidence/findings-log.md); they are not runtime research inputs.
-
-- 2026-08-11 — initial `SOURCES.md` (v0.2.0, research-only refactor).
-- 2026-08-11 — v0.3.0: NVIDIA verified and promoted to a cited source; private chat URL replaced with a non-resolving provenance label.
-- 2026-08-11 — v0.3.1: stripped NVIDIA tool-specific capability (token/TTL); added khazix hv-analysis source.
-- 2026-08-11 — v0.3.2: Reddit thread accessed via webbridge and promoted to a verified source; folded in fleet/delegation, gap-refill, and model-vs-workflow patterns.
-- 2026-08-11 — v0.4.0: scope expanded to research + report writing (Stage 2 folded in per user decision). Real Kimi artifacts (#7) now inform both stages. Codex P2s fixed (refill→freeze→verify order; `[P{n}-S{m}]` citation namespace; coordinator scopes-but-doesn't-grant authority; context minimization; free-slot capacity). Dropped in-skill `.docx` (render via `kami`); fix applied inline by coordinator; waves conservative.
-- 2026-08-11 — v0.5.0: benchmark-driven reliability rewrite. Replaced prose-only completion with an explicit manifest/state machine and validator; added source/applicability evidence, high-stakes decision audit, contradiction-driven refill, adaptive provider concurrency, conditional report fan-out, independent final review, and truthful process ledger. Removed the unsupported inference that a visible Gemini trace revealed a fixed depth/breadth implementation.
-- 2026-08-11 — v0.5.1: quota-safe iteration. Added offline replay as the default for skill regression, targeted refresh and explicit fresh modes, one global query budget that refill cannot renew, worker tool restrictions where supported, and validator checks for declared mode/authorization/usage. No new external source was used for this change; it responds to the observed local 429/quota cost and the user's explicit budget constraint.
-- 2026-08-19 — v0.6.0: generalized the latest execution feedback without retaining domain conclusions. Added user-decision-policy types, option carry-cost/status lifecycle, state-transition auditing, artifact-first one-shot children, fresh-reviewer recheck after `FIX`, exact input and pre-review snapshots, runtime-anomaly disclosure, query-receipt reconciliation, schema-v3 validation, and anonymized cross-domain maintenance holdouts. No new external source was used.
-- 2026-08-19 — v0.6.1: corrected a benchmark-induced overgeneralization. Deep research now routes explicitly to `evidence_synthesis` or `decision_support`; option lifecycle and decision audit apply only to the latter, never require two routes, and evidence-only runs are forbidden from manufacturing recommendations. No new external source was used.
-- 2026-08-19 — v0.6.2: removed the overdesigned `task_mode` introduced in v0.6.1. The plan now preserves the user's explicit deliverable shape and counts directly: requested alternatives are analyzed, unrequested routes are not invented, and option lifecycle remains only a conditional audit tool for consequential recommendations. No new external source was used.
-- 2026-08-19 — v0.6.3: incorporated only the non-duplicative lessons from a user-provided public commentary snapshot: name the likely critical path, bound non-load-bearing stragglers, keep immutable collection ahead of semantic synthesis, and state the skill/runtime boundary explicitly. No vendor scale or benchmark claim was adopted without primary verification.
-- 2026-08-19 — v0.7.0: made the core protocol explicitly harness-agnostic. Added a required capability gate and adapter-neutral definitions for executors, execution receipts, artifact locators, and completion evidence; relegated capacity, cancellation, tool restrictions, filesystem transport, and distributed-state mechanisms to optional adapters. Fan-out must now name a non-substitutable advantage over one-agent execution, and the fixed three-partition completion rule was reduced to the semantic minimum of two independent units. No linked benchmark number was adopted without primary verification.
-- 2026-09-26 — v0.7.2: precision pass against skill-writer/skill-creator authoring rules. Removed the version suffix from the SKILL.md heading (frontmatter owns it), deduplicated quota/allowlist and report-mode wording that `references/evidence-budget.md`, `references/harness-contract.md`, and `references/report-stage.md` already own, removed an unreachable retrieval-health branch plus its orphaned constant from `scripts/validate_run.py`, and set the script's exec bit. No behavioral contract, invariant, or command surface changed.
-- 2026-10-06 — v0.9.0: reworked around a six-stage file-based state machine (`planned → collected → frozen → drafted → reviewed → done`) with `state.json` and a ~200-line `scripts/check.py` replacing the schema-v3 manifest and the 836-line validator. Merged citation map, verification and insights into `evidence-pack.md`; folded gate/diagnosed/synthesized states into their neighbours; split `multi_writer` into `references/multi-writer.md` (informed by a private multi-agent run trace, behavior only, nothing copied); moved the decision-support audit to `evidence-review/references/decision-support-audit.md`; reviews now defer to `evidence-review` for juries and heavy audits. Replayed the 2026-08-18 run through the new checker.
-- 2026-10-06 — v0.8.0: moved `SPEC.md`, `SOURCES.md` and the evidence fixtures into `maintenance/`; added an executor-mapping table to `references/harness-contract.md`.
-- 2026-10-06 — v0.9.1: re-read the public Kimi Agent Swarm help page (English and Chinese versions). Adopted the partition-shape idea (question, item shard, perspective) so repeated-item tasks are no longer rejected by the gate, and the critical-path framing (slowest unit per stage, summed) as the gate's cost test. Vendor performance numbers and scale limits were not adopted.
-- 2026-10-06 — v0.9.2: boundary with evidence-review redrawn (open-swarm produces and gates; evidence-review judges). Candidate-specific fields made optional; review and admission methods referenced, with inline fallback; evidence-review staged-synthesis slimmed to selection and exposure control.
+- 2026-10-06 — v0.8.0–v0.9.0: moved `SPEC.md`, `SOURCES.md` and the evidence fixtures into `maintenance/`; added the executor-mapping table to `references/harness-contract.md`; reworked around the six-stage `state.json` machine and `scripts/check.py` (replacing the schema-v3 manifest and the 836-line validator); merged citation map, verification and insights into `evidence-pack.md`; split `multi_writer` into `references/multi-writer.md` (informed by a private run trace, behavior only); moved the decision-support audit to `evidence-review`; reviews defer to `evidence-review` for juries. Replayed the 2026-08-18 run through the new checker.
+- 2026-10-06 — v0.9.1–v0.9.2: re-read the public Kimi Agent Swarm help page and adopted the partition shapes (question, item shard, perspective) and the critical-path cost test (no vendor scale numbers); redrew the `evidence-review` boundary (open-swarm produces and gates; evidence-review judges), made candidate-specific fields optional, and slimmed `evidence-review` staged-synthesis to selection and exposure control.
+- 2026-12-25 — cleanup aligned with the `evidence-review` refactor: perspective fan-out points to `evidence-review` `references/staged-synthesis.md` (which now suggests `/open-swarm` rather than invoking it); `check.py` fixed so registry keys match on exact boundaries (`P1-S1` is no longer satisfied by `P1-S10`) and a non-list `runtime_anomalies` fails as promised; runtime references slimmed by deduplicating card, review-checklist and harness tables; the quota-safe iteration ladder moved from `references/evidence-budget.md` to `SPEC.md`; harness names, hardcoded paths, private artifacts and domain nouns removed from maintenance files. No new external source was used.

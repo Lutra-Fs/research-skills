@@ -1,10 +1,6 @@
 # Multi-writer reports
 
-Read only when `report_mode` is `multi_writer`. It adds dependency-ordered chapter writing, a merge, and a citation renumbering pass to the single-writer flow (informed by a multi-agent run with ten research dimensions, nine chapters across four rounds, one review, one fix pass, and one renumbering pass). Because this mode has not yet been exercised by an open-swarm run, treat it as an unverified plan.
-
-## When it earns its cost
-
-Use `multi_writer` only when all hold: at least three chapters need distinct evidence slices or outline sections; the dependency graph lets several chapters start together; and one writer would be a real latency or context bottleneck. When chapters share one decision model, use `single_writer`.
+Read only when `report_mode` is `multi_writer`. It adds dependency-ordered chapter writing, a merge, and a citation renumbering pass to the single-writer flow. Because this mode has not yet been exercised by an open-swarm run, treat it as an unverified plan.
 
 ## 1. Outline with dependencies
 
@@ -29,12 +25,7 @@ Record each writer in `state.json` `writers` with its chapter file and execution
 
 1. Assemble chapters in outline order into `final.md`; the coordinator writes transitions, the summary, and the recommendation.
 2. Keep citations as `[Pn-Sm]` keys through the whole merge so globally unique worker-namespaced keys prevent chapter-local numbering collisions.
-3. If the output format needs numbered references, convert at the very end with one mechanical pass over `final.md` using a key-to-number map built from `evidence-pack.md`. Write plain `[N]` markers (`check.py` rejects footnote-style `[^N]` and `[^N^]` markers). Confirm zero `[Pn-Sm]` keys remain unresolved against the map, and spot-check at least 20 markers (or all markers if fewer) against the reference list. A dedicated one-shot executor can run this pass while the coordinator verifies the counts.
-4. `check.py` fails `drafted` when any `[Pn-Sm]` citation lacks an evidence definition or any footnote-style marker (`[^N]` or `[^N^]`) remains:
-
-```abnf
-rejected-footnote = "[^" 1*DIGIT ["^"] "]"
-```
+3. If the output format needs numbered references, convert at the very end with one mechanical pass over `final.md` using a key-to-number map built from `evidence-pack.md`. Write plain `[N]` markers; `check.py` fails `drafted` when any `[Pn-Sm]` citation lacks an evidence definition or any footnote-style marker (`[^N]` / `[^N^]`) remains. Confirm zero `[Pn-Sm]` keys remain unresolved against the map, and spot-check at least 20 markers (or all markers if fewer) against the reference list. A dedicated one-shot executor can run this pass while the coordinator verifies the counts.
 
 ## 4. Review
 
