@@ -135,6 +135,7 @@ def rows_export(rows,kind):
 def execute(args):
     import acquisition as acq
     import credentials
+    import institutional
     import search
     import workflows as w
     from store import Error,Project,now,writer_lock
@@ -148,15 +149,22 @@ def execute(args):
     if getattr(args,'offset',0)<0:raise Error('--offset must be non-negative')
     if hasattr(args,'timeout') and not 1<=args.timeout<=300:raise Error('--timeout must be between 1 and 300')
     if command=='doctor':
+        adapter=institutional.institution_adapter_status()
         checks={'python':{'version':sys.version.split()[0],'supported':sys.version_info>=(3,11)},
                 'requests':{'available':True},'pypdf':{'available':acq.PdfReader is not None},
                 'sqlite':{'version':sqlite3.sqlite_version},
-                'proton_pass':{'injection':'pass-cli run','optional':True,'secrets_read':False}}
-        return checks,0 if checks['python']['supported'] and acq.PdfReader else 4
+                'proton_pass':{'injection':'pass-cli run','optional':True,'secrets_read':False},
+                'institutional_adapter':adapter}
+        if not checks['python']['supported'] or not acq.PdfReader:return checks,4
+        if adapter['configured'] and not adapter['valid']:
+            args._meta['errors']=[{'code':'invalid_institution_adapter','message':adapter['error'],
+                'next_action':'Fix the adapter plugin (contract: references/institutional-access.md) or unset LITERATURE_INSTITUTION_PLUGIN, then rerun doctor'}]
+            return checks,1
+        return checks,0
     if command=='sources':
         return {'search':[{'id':k,'name':v[0]} for k,v in w.SOURCES.items()],
                 'resolve':['OpenAlex','Semantic Scholar','Crossref','ERIC','explicit public PDF','scholarly landing-page metadata'],
-                'institutional':'WSU entry points and observed provider controls; browser operated by agent'},0
+                'institutional':institutional.institutional_sources_summary(w.institutional_adapter())},0
     if command=='search':
         sources=list(w.SOURCES) if args.source=='all' else list(dict.fromkeys(args.source.split(',')))
         if not sources or any(s not in w.SOURCES for s in sources):raise Error('Unknown search source; see sources')

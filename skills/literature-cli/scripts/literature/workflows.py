@@ -278,7 +278,17 @@ def attach(project, rid, path, *, trusted_source=None, reason=None):
     return publish(project,aid,citation,temp,result),0
 
 
+def institutional_adapter():
+    """The configured institutional adapter (None when unconfigured); a broken configured plugin fails loud."""
+    try:
+        return institutional.load_institution_adapter()
+    except institutional.InstitutionAdapterError as exc:
+        raise Error(f'Configured institutional adapter is invalid: {exc}',1,'invalid_institution_adapter') from exc
+
+
 def resolve(citation, timeout):
+    # Fail loud on a broken plugin and merge its browser hints before any network call.
+    institutional_adapter()
     result = acq.resolve_citation(citation,timeout=timeout)
     failed = any(a.get('error') or a.get('status')=='failed' for a in result.get('attempts',[]))
     code = 1 if failed else 0 if result['status'] in ('resolved','existing') else 4
@@ -370,9 +380,23 @@ def summarize_acquire(project, results):
 
 
 def access(citation, page=None):
-    entry = institutional.openathens_autoproxy_urls(citation)
-    result = {'record_id':citation.get('id'), 'status':'needs_action', 'entry_url':entry[1] if entry else None,
-              'candidate_urls':[], 'next_action':'Navigate an entitled institution/publisher page; attach the downloaded PDF with source evidence.'}
+    adapter=institutional_adapter()
+    result={'record_id':citation.get('id'), 'status':'needs_action', 'entry_url':None, 'recorded_url':None, 'candidate_urls':[]}
+    if adapter is None:
+        # Fail-closed: no entitled entry point can be built without an adapter plugin.
+        result['institutional_adapter']={'configured':False}
+        result['next_action']=('No institutional adapter is configured, so no entitled entry URL can be built. '
+            f'Set {institutional.PLUGIN_ENV_VAR} to an adapter plugin (contract: references/institutional-access.md) '
+            f'or create {institutional.DEFAULT_ADAPTER_PATH}, confirm with doctor, then rerun access; '
+            'meanwhile register any PDF the user supplies with attach.')
+    else:
+        entry = institutional.authenticated_entry_urls(doi=citation.get('doi'),isbn=citation.get('isbn'),title=citation.get('title'))
+        result['entry_url']=entry['runtime_url'] if entry else None
+        result['recorded_url']=entry['recorded_url'] if entry else None
+        result['institutional_adapter']={'configured':True,'id':adapter.id,'login_skill':adapter.login_skill}
+        sign_in=(f'Run the {adapter.login_skill} skill to ensure a signed-in browser session, then '
+                 if adapter.login_skill else 'Have the user sign in to the institution in the browser, then ')
+        result['next_action']=(sign_in+'navigate an entitled institution/publisher page; attach the downloaded PDF with source evidence.')
     for url in citation.get('candidate_urls',[]):
         if institutional.is_authenticated_landing_url(url):
             result['candidate_urls'].append(url)

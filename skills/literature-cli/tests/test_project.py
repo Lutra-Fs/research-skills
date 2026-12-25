@@ -15,10 +15,24 @@ sys.path.insert(0,str(Path(__file__).parents[1]/'scripts/literature'))
 import acquisition as acq
 import cli
 import credentials
+import institutional
 import workflows as w
 from store import Project,Error,writer_lock
 from pypdf import PdfWriter
 from pypdf.generic import NameObject,DictionaryObject,DecodedStreamObject
+
+FIXTURE_ADAPTER=Path(__file__).parent/'fixtures/example_adapter.py'
+
+
+def setUpModule():
+    # Keep the institutional adapter loader away from the host's ~/.config and env.
+    global _HOME,_ENV
+    _HOME=tempfile.TemporaryDirectory();_ENV=mock.patch.dict(os.environ,{'HOME':_HOME.name});_ENV.start()
+    os.environ.pop(institutional.PLUGIN_ENV_VAR,None);institutional.reset_institution_adapter()
+
+
+def tearDownModule():
+    institutional.reset_institution_adapter();_ENV.stop();_HOME.cleanup()
 
 
 def pdf(path,doi='10.1000/test'):
@@ -137,7 +151,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_trusted_source_cannot_attest_changed_wrong_identity(self):
         first,_=w.attach(self.project,'r1',pdf(self.root/'source.pdf'),
-                         trusted_source='https://library.westernsydney.edu.au/item/1',reason='Checked work and edition')
+                         trusted_source='https://library.example.edu/item/1',reason='Checked work and edition')
         path=Path(first['file_path']);pdf(path,'10.1000/other')
         replacement=path.read_bytes()
         with mock.patch.object(acq,'resolve_citation',side_effect=AssertionError('Preserve unverified replacement')):
@@ -154,7 +168,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_trusted_source_is_not_fake_identity(self):
         source=pdf(self.root/'other.pdf','10.1000/other')
-        data,code=w.attach(self.project,'r1',source,trusted_source='https://library.westernsydney.edu.au/item/1',reason='Agent checked the entitled work and edition')
+        data,code=w.attach(self.project,'r1',source,trusted_source='https://library.example.edu/item/1',reason='Agent checked the entitled work and edition')
         self.assertEqual(code,0)
         self.assertIsNone(data['validation']['identity_match'])
         self.assertEqual(data['validation']['identity_status'],'not_checked')
@@ -287,9 +301,44 @@ class ProjectTests(unittest.TestCase):
         shutil.copytree(source/'scripts/literature',destination,ignore=shutil.ignore_patterns('__pycache__'))
         review=bundle/'literature-review/scripts';review.mkdir(parents=True)
         (review/'literature').symlink_to('../../literature-acquisition/scripts/literature')
+        # The child inherits the isolated HOME (no default adapter) and no plugin env var.
+        self.assertNotIn(institutional.PLUGIN_ENV_VAR,os.environ)
         result=subprocess.run([sys.executable,str(review/'literature/cli.py'),'sources'],cwd='/',capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(json.loads(result.stdout)['data']['search'][0]['id'],'oa')
+
+    def test_access_reports_unconfigured_adapter_then_adapter_entry(self):
+        w.import_records(self.project,[{**self.row,'candidate_urls':['https://library.example.edu/find/full-text?rft_id=info:doi/10.1000/test']}])
+        code,out=self.run_cli('access','r1')
+        data=json.loads(out)['data'];self.assertEqual(code,0);self.assertEqual(data['status'],'needs_action')
+        self.assertIsNone(data['entry_url']);self.assertEqual(data['candidate_urls'],[])
+        self.assertEqual(data['institutional_adapter'],{'configured':False})
+        self.assertIn('LITERATURE_INSTITUTION_PLUGIN',data['next_action'])
+        with mock.patch.dict(os.environ,{institutional.PLUGIN_ENV_VAR:str(FIXTURE_ADAPTER)}), \
+             mock.patch.object(institutional,'_is_resolved_public_https_url',return_value=True):
+            institutional.reset_institution_adapter()
+            try:
+                code,out=self.run_cli('access','r1')
+                data=json.loads(out)['data'];self.assertEqual(code,0)
+                self.assertEqual(data['entry_url'],'https://go.openathens.net/redirector/example.edu?url=https%3A%2F%2Fdoi.org%2F10.1000%2Ftest')
+                self.assertEqual(data['recorded_url'],'https://doi.org/10.1000/test')
+                self.assertEqual(data['candidate_urls'],self.project.get('r1')['candidate_urls'])
+                self.assertEqual(len(data['candidate_urls']),1)
+                self.assertEqual(data['institutional_adapter'],{'configured':True,'id':'example-edu','login_skill':'example-login'})
+            finally:
+                institutional.reset_institution_adapter()
+
+    def test_invalid_configured_adapter_fails_loud_for_resolve(self):
+        broken=self.root/'broken_adapter.py';broken.write_text('{not python')
+        with mock.patch.dict(os.environ,{institutional.PLUGIN_ENV_VAR:str(broken)}):
+            institutional.reset_institution_adapter()
+            try:
+                code,out=self.run_cli('resolve','r1')
+            finally:
+                institutional.reset_institution_adapter()
+        envelope=json.loads(out);self.assertEqual(code,1)
+        self.assertEqual(envelope['errors'][0]['code'],'invalid_institution_adapter')
+        self.assertEqual(self.project.rows('SELECT id FROM attempts'),[])
 
 
 if __name__=='__main__':unittest.main()

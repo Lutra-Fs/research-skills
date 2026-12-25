@@ -50,7 +50,16 @@ MAX_HTML_BYTES = 2 * 1024 * 1024
 MAX_LANDING_PAGES = 6
 URL_COMPONENT_DECODE_LIMIT = 6
 NESTED_URL_DEPTH_LIMIT = 6
-BROWSER_HINTS = ("openathens", "ezproxy", "login", "signin", "shibboleth", "vuws.")
+BROWSER_HINTS = ("openathens", "ezproxy", "login", "signin", "shibboleth")
+_EXTRA_BROWSER_HINTS: tuple[str, ...] = ()
+
+
+def set_browser_hints(extras: Iterable[str]) -> None:
+    """Merge institution-specific URL fragments (from the loaded institutional adapter plugin) into the browser gate."""
+    global _EXTRA_BROWSER_HINTS
+    _EXTRA_BROWSER_HINTS = tuple(
+        dict.fromkeys(str(hint).strip().lower() for hint in extras if str(hint).strip())
+    )
 
 
 def _user_agent() -> str:
@@ -1031,7 +1040,7 @@ def _score(citation: dict[str, Any], candidate: dict[str, Any]) -> tuple[float, 
 
 def _is_browser_url(url: str | None) -> bool:
     lowered = str(url or "").lower()
-    return any(hint in lowered for hint in BROWSER_HINTS)
+    return any(hint in lowered for hint in (*BROWSER_HINTS, *_EXTRA_BROWSER_HINTS))
 
 
 def _looks_like_pdf_url(url: str | None) -> bool:

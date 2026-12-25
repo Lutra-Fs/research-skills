@@ -8,7 +8,7 @@ Agent skills for evidence-grounded research and academic writing: gated assignme
 |---|---|
 | `academic-writing` | Gated stage pipeline (`brief` → `plan` → `draft` → `check` → `review` → `feedback`) with append-only hash-bound logging (`wlog.py`), LaTeX build templates, and PDF clean-text extraction. |
 | `evidence-review` | Auditing evidence-backed claims, verifying citation chains against primary sources, adjudicating independent reviewer panels, and running exposure-controlled staged synthesis. |
-| `literature-cli` | Searching scholarly databases, resolving DOIs/citations, fetching lawful full-text PDFs (with an example institutional adapter), and managing per-project `literature.sqlite` stores. |
+| `literature-cli` | Searching scholarly databases, resolving DOIs/citations, fetching lawful full-text PDFs (public/OA first, then the user's own authenticated session through a small institutional adapter plugin), and managing per-project `literature.sqlite` stores. |
 | `literature-review` | Rapid literature reviews: PICO/SPIDER framing, screening with explicit roles (`anchor`/`support`/`counter`/`context`), full-text acquisition ladders, GRADE-style appraisal, and thematic synthesis. |
 | `open-swarm` | Bounded, harness-agnostic parallel multi-agent research with an explicit fan-out gate, immutable worker evidence artifacts, frozen evidence pack, independent review, and structural validation (`check.py`). |
 | `zotero` | Local Zotero Desktop CLI (`zotero.py`) via Zotero's local API and connector: library search, Better BibTeX citekey resolution/pinning, PDF annotations, full-text indexing, structured writes, and web/file imports. |

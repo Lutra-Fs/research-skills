@@ -16,11 +16,21 @@ import sys
 sys.path.insert(0,str(Path(__file__).parents[1] / 'scripts/literature'))
 import acquisition as acquire
 import credentials
+import institutional
+
 
 def setUpModule():
+    # Keep the institutional adapter loader away from the host's ~/.config and env.
+    global _HOME,_ENV
+    _HOME=tempfile.TemporaryDirectory();_ENV=mock.patch.dict(os.environ,{'HOME':_HOME.name});_ENV.start()
+    os.environ.pop(institutional.PLUGIN_ENV_VAR,None);institutional.reset_institution_adapter()
     credentials._LOADED = True
     credentials._RUNTIME = None
     credentials.CACHE.clear()
+
+
+def tearDownModule():
+    institutional.reset_institution_adapter();_ENV.stop();_HOME.cleanup()
 
 
 class FakeResponse:
@@ -474,7 +484,7 @@ class AcquisitionTests(unittest.TestCase):
         )
         inner = "https://publisher.example/article?id=42&token=NESTED_TOKEN"
         nested = (
-            "https://go.openathens.net/redirector/westernsydney.edu.au?"
+            "https://go.openathens.net/redirector/example.edu?"
             f"url={quote(quote(inner, safe=''), safe='')}"
             "&amp;%252574oken=TRIPLE_TOKEN"
         )
@@ -650,16 +660,17 @@ class AcquisitionTests(unittest.TestCase):
         )
 
     def test_exact_doi_accepts_documented_one_page_citation_range_correction(self):
+        # Synthetic DOI: the case is the 292–311 citation vs. the 293–311 printed span.
         citation = acquire.normalize_citation({
             "title": "Expected Reading",
             "authors": ["Crawshaw, Michael"],
             "year": 2015,
-            "doi": "10.1177/0004944115607539",
+            "doi": "10.1177/0004944123456789",
             "pages": "292-311",
         })
         identity = (
             "Expected Reading Michael Crawshaw 2015, Vol. 59(3) 293–311 "
-            "DOI: 10.1177/0004944115607539"
+            "DOI: 10.1177/0004944123456789"
         )
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "publisher-pagination-correction.pdf"

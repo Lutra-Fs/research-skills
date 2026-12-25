@@ -42,11 +42,11 @@ cli.py history <RECORD_ID> --project "<PROJECT>"
 ## Boundaries
 
 - **Publication path:** You MUST register files through `attach` or `acquire` and MUST NOT hand-edit `literature.sqlite` or internal state files, because `attach` owns hashing, atomic publication, and recovery state.
-- **Access and secrets:** You MUST retrieve full text only from lawful public endpoints or caller-supplied entitled URLs, and MUST NOT bypass paywalls/DRM, follow unsafe redirects, or persist credentials, cookies, session tokens, or signed URLs. Reuse an authenticated browser session or delegate sign-in to an optional owning login skill (for example, a caller-configured `wsu-login` integration); you MUST NOT submit user credentials directly through this CLI.
+- **Access and secrets:** You MUST retrieve full text only from lawful public endpoints or caller-supplied entitled URLs, and MUST NOT bypass paywalls/DRM, follow unsafe redirects, or persist credentials, cookies, session tokens, or signed URLs. Reuse an authenticated browser session or delegate sign-in to the optional owning login skill named by the institutional adapter plugin (`login_skill`, see [`institutional-access.md`](institutional-access.md)); you MUST NOT submit user credentials directly through this CLI.
 - **Edition fidelity:** Keep `ambiguous_match`, `not_found`, and `institutional_required` outcomes visible; you MUST NOT silently substitute a different edition, because editions differ in pagination and content.
-- **Scope:** This CLI handles citation retrieval and storage only; permanent course folder layout and course requirement judgments belong to an optional calling workflow (for example, a course-management skill such as `wsu-studyflow`).
+- **Scope:** This CLI handles citation retrieval and storage only; permanent course folder layout and course requirement judgments belong to an optional calling workflow (for example, a course-management skill).
 
 ## Next references
 
 - [`schema.md`](schema.md) — JSON envelope, tables, exit codes, recovery mechanics.
-- [`wsu-access.md`](wsu-access.md) — run after `acquire` returns `institutional_required`, `authentication_required`, or `browser_required` for a WSU-entitled source.
+- [`institutional-access.md`](institutional-access.md) — the `InstitutionalAdapter` plugin contract and resolution rules, and the authenticated retrieval protocol to run after `acquire` returns `institutional_required`, `authentication_required`, or `browser_required`.

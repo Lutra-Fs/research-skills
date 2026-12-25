@@ -1,78 +1,253 @@
-"""WSU institutional URL-safety and provider-identity layer.
+"""Institutional URL-safety and provider-identity layer driven by a Python adapter plugin.
 
-Pure-compute functions migrated from blackboard-downloader's reading_acquisition
-layer. These gate authenticated WSU retrieval: which URLs count as legitimate
-institutional entry points (WSU library landings, WSU Alma resolver, WSU
-OpenAthens redirector, Ebook Central reader), and which provider pages carry
-exact article/PDF identity the agent can trust during authenticated retrieval.
+Pure-compute gates for authenticated retrieval. This module owns the vendor-generic
+part: shared public-HTTPS and credential-hygiene checks, the publisher identity checks
+that decide which provider pages and PDF controls carry exact article identity, and four
+gate wrappers. Every institution-specific decision (library landing hosts, the OpenURL
+resolver, the redirector, reader routes, entry URL construction) belongs to a small
+adapter plugin implementing ``InstitutionalAdapter``. The loader resolves it in this order:
 
-This module imports the shared URL-hygiene helpers from acquisition.py
-(`_is_safe_public_https_url`, `_normalized_query_pairs`, `_normalized_query_key`,
-`_decode_nested_url`, `_bounded_html_unescape`, `_bounded_component_decode`,
-`_secret_query_keys`, `_is_secret_compact_key`, `_value_contains_secret_assignment`)
-rather than duplicating them. lit-acq's versions are the strict superset.
+1. ``LITERATURE_INSTITUTION_PLUGIN`` when set and non-empty: MUST exist and export a valid
+   adapter; any problem fails loud and never falls back.
+2. Otherwise ``~/.config/literature-cli/adapter.py`` when that file exists: missing means
+   "unconfigured" (every gate stays closed); a broken file fails loud.
 
-The agent-driven authenticated retrieval protocol lives in
-references/wsu-institutional-acquisition.md; this module supplies the
-deterministic decisions that protocol invokes.
+Python files in the project directory or the current working directory are never loaded:
+only those two explicit locations are trusted. Loading pushes the adapter's
+``browser_hints`` into acquisition.set_browser_hints. The agent-driven retrieval protocol
+lives in references/institutional-access.md; this module supplies its deterministic gates.
+
+The vendor protocols an adapter composes are library-vendor protocols, not institution quirks,
+so each lives here once as a public helper: the OpenAthens redirector with its nested-URL security
+(``is_openathens_redirector_url``, ``openathens_entry_urls``), the Ex Libris Alma OpenURL resolver and
+``resolveService`` handoff (``is_alma_resolver_url``, ``is_alma_provider_service_url``) and the ProQuest
+Ebook Central ``/lib/<slug>/reader.action`` route (``ebook_central_doc_id``, ``is_ebook_central_reader_url``).
+They sit on public URL-safety primitives (``is_public_https_url``, ``is_resolved_public_https_url``,
+``contains_secret_query``) that an adapter for any other vendor composes the same way. An adapter
+imports only public names from this module, never ``acquisition`` or a ``_``-prefixed helper.
 """
 
 from __future__ import annotations
 
-import re
-import socket
+import importlib.util
 import ipaddress
+import os
+import re
+import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
 import publisher_discovery
 
 
+NESTED_URL_DEPTH_LIMIT = 6
+PLUGIN_ENV_VAR = "LITERATURE_INSTITUTION_PLUGIN"
+DEFAULT_ADAPTER_PATH = "~/.config/literature-cli/adapter.py"
+PLUGIN_SOURCE_ENVIRONMENT = "environment"
+PLUGIN_SOURCE_DEFAULT_PATH = "default_path"
+_PLUGIN_MODULE_PREFIX = "literature_institution_plugin."
+_ADAPTER_METHODS = ("is_landing_url", "is_provider_service_url", "is_reader_url", "entry_urls")
+
+
+class InstitutionAdapterError(ValueError):
+    """A configured adapter plugin exists but cannot be used. Never swallowed."""
+
+    def __init__(self, message: str, *, path: str, source: str) -> None:
+        super().__init__(message)
+        self.path = path
+        self.source = source
+
+
+class InstitutionalAdapter:
+    """Plugin contract (references/institutional-access.md); every gate defaults to fail-closed.
+
+    The core has already verified a URL is a public HTTPS URL on port 443 without userinfo
+    or credential-bearing queries (including nested redirect targets) before any method
+    runs; an adapter only decides whether the host, path, and query are the institution's
+    own. ``source`` and ``path`` are bookkeeping the loader sets on the instance.
+    """
+
+    id: str = ""
+    label: str | None = None
+    login_skill: str | None = None
+    browser_hints: tuple[str, ...] = ()
+    source: str | None = None
+    path: str | None = None
+
+    def is_landing_url(self, url: str) -> bool:
+        """Library landings, the resolver, the redirector, and stable reader routes."""
+        return False
+
+    def is_provider_service_url(self, url: str, *, source_url: str) -> bool:
+        """One same-origin full-text service handoff discovered on an accepted ``source_url``."""
+        return False
+
+    def is_reader_url(self, url: str) -> bool:
+        """The institution's stable ebook reader route."""
+        return False
+
+    def entry_urls(self, *, doi: str | None = None, isbn: str | None = None, title: str | None = None) -> dict[str, str] | None:
+        """``{"runtime_url": navigate, "recorded_url": stable URL to record}`` or None."""
+        return None
+
+
+class NullInstitutionalAdapter(InstitutionalAdapter):
+    """Fail-closed stand-in used when no adapter is configured."""
+
+    id = "none"
+
+
 # ---------------------------------------------------------------------------
-# Constants (migrated from reading_acquisition.py)
+# Adapter plugin loader
 # ---------------------------------------------------------------------------
 
-EBOOK_CENTRAL_HOST = "ebookcentral.proquest.com"
-EBOOK_CENTRAL_READER_PATH = "/lib/uwsau/reader.action"
-EBOOK_CENTRAL_DETAIL_PATH = "/lib/uwsau/detail.action"
-EBOOK_CENTRAL_QUERY_KEYS = {"docid", "ppg", "c"}
-EBOOK_CENTRAL_MAX_METADATA_BYTES = 512_000
-WSU_ALMA_RESOLVER_HOST = "ap02.alma.exlibrisgroup.com"
-WSU_ALMA_RESOLVER_PATH = "/view/uresolver/61UWSTSYD_INST/openurl"
-WSU_LIBRARY_LANDING_HOSTS = {
-    "library.westernsydney.edu.au",
-    "subjectguides.library.westernsydney.edu.au",
-    "west-sydney-primo.hosted.exlibrisgroup.com",
-    "uws.primo.exlibrisgroup.com",
-}
-WSU_LEGANTO_HOST = "uws.leganto.exlibrisgroup.com"
-OPENATHENS_REDIRECTOR_HOST = "go.openathens.net"
-OPENATHENS_REDIRECTOR_TENANTS = {
-    "westernsydney.edu.au",
-}
-OPENATHENS_AUTOPROXY_SCHEME = (
-    "https://go.openathens.net/redirector/westernsydney.edu.au?url=%u"
-)
-WSU_ALMA_PROVIDER_SERVICE_QUERY_KEYS = {
-    "operation",
-    "institutionid",
-    "customerid",
-    "packageserviceid",
-}
-WSU_ALMA_PROVIDER_SERVICE_OPERATION = "resolveService"
-WSU_ALMA_PROVIDER_SERVICE_INSTITUTION = "1571"
-WSU_ALMA_PROVIDER_SERVICE_CUSTOMER = "1560"
-NESTED_URL_DEPTH_LIMIT = 6
+_UNSET: Any = object()
+_ADAPTER_CACHE: Any = _UNSET
+
+
+def default_adapter_path() -> Path:
+    """The optional user-level plugin path, resolved against the current home directory."""
+    return Path(DEFAULT_ADAPTER_PATH).expanduser()
+
+
+def reset_institution_adapter() -> None:
+    """Test seam: forget the cached adapter and the browser hints it contributed."""
+    global _ADAPTER_CACHE
+    _ADAPTER_CACHE = _UNSET
+    _apply_browser_hints(None)
+
+
+def load_institution_adapter() -> InstitutionalAdapter | None:
+    """Resolve the configured adapter (cached), or None when unconfigured.
+
+    Raises InstitutionAdapterError for any configured-but-unusable plugin and never
+    falls back. Loading also merges the adapter's browser_hints into acquisition's
+    browser-URL gate.
+    """
+    global _ADAPTER_CACHE
+    if _ADAPTER_CACHE is _UNSET:
+        try:
+            _ADAPTER_CACHE = _resolve_adapter()
+        except InstitutionAdapterError as exc:
+            _ADAPTER_CACHE = exc
+        _apply_browser_hints(_ADAPTER_CACHE if isinstance(_ADAPTER_CACHE, InstitutionalAdapter) else None)
+    if isinstance(_ADAPTER_CACHE, InstitutionAdapterError):
+        raise _ADAPTER_CACHE
+    return _ADAPTER_CACHE
+
+
+def current_adapter() -> InstitutionalAdapter:
+    """The active adapter (NullInstitutionalAdapter when unconfigured); a broken plugin fails loud."""
+    return load_institution_adapter() or NullInstitutionalAdapter()
+
+
+def institution_adapter_status() -> dict[str, Any]:
+    """Fail-soft report for `doctor`: never raises, includes the cached error verbatim."""
+    status: dict[str, Any] = {"configured": False, "valid": None, "id": None, "label": None, "source": None, "path": None, "login_skill": None, "error": None}
+    try:
+        adapter = load_institution_adapter()
+    except InstitutionAdapterError as exc:
+        return {**status, "configured": True, "valid": False, "source": exc.source, "path": exc.path, "error": str(exc)}
+    if adapter is not None:
+        status.update(configured=True, valid=True, id=adapter.id, label=adapter.label, source=adapter.source, path=adapter.path, login_skill=adapter.login_skill)
+    return status
+
+
+def institutional_sources_summary(adapter: InstitutionalAdapter | None) -> str:
+    """One human-readable line for `sources.institutional` (stays a string)."""
+    if adapter is None:
+        return f"Institutional entry points: no institutional adapter configured (set {PLUGIN_ENV_VAR} or create {DEFAULT_ADAPTER_PATH}); browser operated by agent"
+    name = f"{adapter.id} ({adapter.label})" if adapter.label else adapter.id
+    capability = f"login skill {adapter.login_skill}" if adapter.login_skill else "no login skill"
+    return f"Institutional entry points from adapter {name}: {capability}; browser operated by agent"
+
+
+def _resolve_adapter() -> InstitutionalAdapter | None:
+    env_value = os.environ.get(PLUGIN_ENV_VAR, "").strip()
+    if env_value:
+        path, source = Path(env_value).expanduser(), PLUGIN_SOURCE_ENVIRONMENT
+        if not path.is_file():
+            reason = "must name a regular file" if os.path.lexists(path) else "points to a file that does not exist"
+            raise InstitutionAdapterError(f"{path}: {PLUGIN_ENV_VAR} {reason}", path=str(path), source=source)
+    else:
+        path, source = default_adapter_path(), PLUGIN_SOURCE_DEFAULT_PATH
+        if not os.path.lexists(path):
+            return None
+        if not path.is_file():
+            raise InstitutionAdapterError(f"{path}: default adapter path is not a regular file", path=str(path), source=source)
+    adapter = _import_adapter(path, source=source)
+    adapter.source, adapter.path = source, str(path)
+    return adapter
+
+
+def _import_adapter(path: Path, *, source: str) -> InstitutionalAdapter:
+    """Import one Python file as a plugin and validate what it exports (never falls back)."""
+    spec = importlib.util.spec_from_file_location(_PLUGIN_MODULE_PREFIX + path.stem, path)
+    if spec is None or spec.loader is None:
+        raise InstitutionAdapterError(f"{path}: adapter plugin must be a Python (.py) file", path=str(path), source=source)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # registered before exec so dataclasses and tracebacks resolve
+    try:
+        spec.loader.exec_module(module)
+        adapter = getattr(module, "ADAPTER", None)
+        if adapter is None:
+            factory = getattr(module, "create_adapter", None)
+            adapter = factory() if callable(factory) else None
+    except Exception as exc:
+        raise InstitutionAdapterError(f"{path}: adapter plugin failed to load ({type(exc).__name__}: {exc})", path=str(path), source=source) from exc
+    if adapter is None:
+        raise InstitutionAdapterError(f"{path}: adapter plugin must export ADAPTER or create_adapter()", path=str(path), source=source)
+    return _validate_adapter(adapter, path=path, source=source)
+
+
+def _validate_adapter(adapter: Any, *, path: Path, source: str) -> InstitutionalAdapter:
+    """Light structural validation: anything the core cannot trust fails loud naming the field."""
+
+    def reject(field: str, reason: str, value: Any = None) -> InstitutionAdapterError:
+        shown = "" if value is None else f" (got {value!r})"
+        return InstitutionAdapterError(f"{path}: {field}: {reason}{shown}", path=str(path), source=source)
+
+    if not isinstance(adapter, InstitutionalAdapter):
+        raise reject("ADAPTER", "must be an institutional.InstitutionalAdapter instance (subclass it)", type(adapter).__name__)
+    if not isinstance(adapter.id, str) or not adapter.id.strip():
+        raise reject("id", "must be a non-empty string", adapter.id)
+    for field in ("label", "login_skill"):
+        value = getattr(adapter, field)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise reject(field, "must be None or a non-empty string", value)
+    hints = adapter.browser_hints
+    if isinstance(hints, str) or not isinstance(hints, Iterable):
+        raise reject("browser_hints", "must be an iterable of strings", hints)
+    adapter.browser_hints = tuple(hints)
+    for hint in adapter.browser_hints:
+        if not isinstance(hint, str) or len(hint.strip()) < 3:
+            raise reject("browser_hints", "each hint must be a string of at least 3 characters", hint)
+    for method in _ADAPTER_METHODS:
+        if not callable(getattr(adapter, method, None)):
+            raise reject(method, "must be callable")
+    return adapter
+
+
+def _apply_browser_hints(adapter: InstitutionalAdapter | None) -> None:
+    try:
+        from acquisition import set_browser_hints
+    except ImportError:
+        return
+    set_browser_hints(adapter.browser_hints if adapter else ())
+
+
+# ---------------------------------------------------------------------------
+# Shared URL hygiene (vendor-generic; the gate wrappers and the public helpers below compose these)
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class LandingDownloadControl:
-    """A discovered download control on an authenticated provider page.
-
-    Migrated verbatim from reading_acquisition.py; it is the parameter type of
-    is_supported_authenticated_provider_pdf and the stream variant.
-    """
+    """A discovered download control on an authenticated provider page; the parameter type of
+    is_supported_authenticated_provider_pdf."""
 
     token: str
     href: str | None
@@ -83,14 +258,6 @@ class LandingDownloadControl:
     citation_doi: str | None = None
     adapter_id: str | None = None
     source_signal: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# URL-hygiene helpers missing from acquisition.py (migrated, reuse acquire's shared)
-# ---------------------------------------------------------------------------
-
-# These four are not present in acquisition.py and are load-bearing for the WSU
-# authenticated-URL gates. They build on acquisition.py's shared helpers.
 
 
 def _is_default_https_origin(parsed: Any) -> bool:
@@ -128,10 +295,8 @@ def _is_resolved_public_https_url(url: str) -> bool:
 def _is_syntactically_public_https_url(url: str) -> bool:
     """Fast host sanity check WITHOUT DNS resolution.
 
-    Mirrors blackboard-downloader's url_policy._safe_https_host: rejects
-    localhost/.local/.internal suffixes and literal private/loopback IPs, but
-    does NOT call getaddrinfo. Use this for gates that run before the resolved
-    (DNS-checked) gate, so tests that patch _is_resolved_public_https_url still
+    Rejects localhost/.local/.internal suffixes and literal private/loopback IPs, but
+    does NOT call getaddrinfo, so tests that patch _is_resolved_public_https_url still
     catch syntactic private-host attempts without needing network.
     """
     try:
@@ -205,8 +370,8 @@ def _contains_secret_query(url: str, *, _depth: int = 0) -> bool:
         _normalized_query_key,
         _secret_query_keys,
         _value_contains_secret_assignment,
+        _decode_nested_url,
     )
-    from acquisition import _decode_nested_url
 
     try:
         parsed = urlparse(url)
@@ -215,10 +380,7 @@ def _contains_secret_query(url: str, *, _depth: int = 0) -> bool:
         return True
     if not query_stable:
         return True
-    if (
-        _path_parameters_contain_secret(parsed)
-        or _path_contains_secret_reference(parsed)
-    ):
+    if _path_parameters_contain_secret(parsed) or _path_contains_secret_reference(parsed):
         return True
     if any(not _normalized_query_key(key)[1] for key, _ in pairs):
         return True
@@ -240,309 +402,347 @@ def _contains_secret_query(url: str, *, _depth: int = 0) -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# Canonical provider path + DOI normalization (migrated)
-# ---------------------------------------------------------------------------
-
-
-def _canonical_provider_path(path: str) -> str | None:
-    """Fully decode and reject ambiguous or traversal-capable provider paths."""
-    from acquisition import _bounded_html_unescape
-
-    html_normalized, stable = _bounded_html_unescape(path)
-    decoded = unquote(html_normalized)
-    if (
-        not stable
-        or unquote(decoded) != decoded
-        or not decoded.startswith("/")
-        or "%" in decoded
-        or "\\" in decoded
-        or "?" in decoded
-        or "#" in decoded
-        or any(ord(character) < 32 for character in decoded)
-    ):
-        return None
-    segments = decoded.split("/")[1:]
-    if not segments or any(segment in {"", ".", ".."} for segment in segments):
-        return None
-    return decoded
-
-
 def _normalized_citation_doi(value: Any) -> str | None:
     """Normalize only a DOI value supplied in the citation itself.
 
     Stricter than acquire.normalize_doi (fullmatch, rejects double-encoding);
-    load-bearing for the WSU authenticated-provider DOI-equality checks.
+    load-bearing for the authenticated-provider DOI-equality checks and for
+    building adapter entry URLs.
     """
     text = str(value or "").strip()
-    text = re.sub(
-        r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)",
-        "",
-        text,
-        flags=re.I,
-    )
+    text = re.sub(r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)", "", text, flags=re.I)
     decoded = unquote(text).rstrip(" .;,")
     if unquote(decoded) != decoded:
         return None
-    if not re.fullmatch(
-        r"10\.\d{4,9}/[-._;()+/:A-Za-z0-9]+",
-        decoded,
-        flags=re.I,
-    ):
+    if not re.fullmatch(r"10\.\d{4,9}/[-._;()+/:A-Za-z0-9]+", decoded, flags=re.I):
         return None
     return decoded.casefold()
 
 
 # ---------------------------------------------------------------------------
-# WSU Alma resolver + Ebook Central + OpenAthens redirector gates
+# Public URL-safety primitives (for adapters whose vendor is not covered below)
 # ---------------------------------------------------------------------------
 
 
-def _is_wsu_alma_resolver_url(parsed: Any) -> bool:
-    return bool(
-        _is_default_https_origin(parsed)
-        and (parsed.hostname or "").casefold().rstrip(".") == WSU_ALMA_RESOLVER_HOST
-        and parsed.path == WSU_ALMA_RESOLVER_PATH
-        and not parsed.params
-        and not parsed.fragment
-    )
+def is_public_https_url(url: str) -> bool:
+    """A default-port HTTPS origin without userinfo on a syntactically public host; no DNS lookup.
+
+    Rejects localhost, ``.local``/``.internal`` suffixes and literal private, loopback, link-local,
+    reserved or unspecified addresses. The core gates additionally require contains_secret_query and
+    is_resolved_public_https_url; compose all three to match them on a URL the core has not checked.
+    """
+    try:
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
+        return False
+    return bool(_is_default_https_origin(parsed) and _is_syntactically_public_https_url(url))
 
 
-def _ebook_central_reader_doc_id(url: str, *, strict_query: bool = True) -> str | None:
-    """Recognize only WSU's stable Ebook Central reader route."""
-    from acquisition import _normalized_query_pairs, _normalized_query_key
+def is_resolved_public_https_url(url: str) -> bool:
+    """A public HTTPS URL whose host resolves (DNS) to global addresses only; the check the core gates run."""
+    return _is_resolved_public_https_url(url)
 
+
+def contains_secret_query(url: str) -> bool:
+    """True when the path, query or fragment carries credentials, including encoded nested URLs."""
+    return _contains_secret_query(url)
+
+
+# ---------------------------------------------------------------------------
+# Public vendor-protocol helpers (OpenAthens, Ex Libris Alma, ProQuest Ebook Central)
+#
+# Each helper verifies the default HTTPS origin itself, so it is safe to call on any URL,
+# including a nested redirect target the core has not pre-checked. An adapter supplies only its
+# own tenant, hosts, paths and IDs.
+# ---------------------------------------------------------------------------
+
+OPENATHENS_REDIRECTOR_HOST = "go.openathens.net"
+ALMA_PROVIDER_SERVICE_PATH = "/view/action/uresolver.do"
+ALMA_PROVIDER_SERVICE_OPERATION = "resolveService"
+ALMA_PROVIDER_SERVICE_QUERY_KEYS = frozenset({"operation", "institutionid", "customerid", "packageserviceid"})
+EBOOK_CENTRAL_HOST = "ebookcentral.proquest.com"
+EBOOK_CENTRAL_QUERY_KEYS = frozenset({"docid", "ppg", "c"})
+
+
+def _host(value: Any) -> str:
+    """A host name as compared everywhere here: lower-cased, without the trailing root dot."""
+    return str(value or "").casefold().rstrip(".")
+
+
+def _query_pairs(query: str) -> list[tuple[str, str]] | None:
+    """(normalised key, value) pairs, or None when any component fails to decode stably."""
+    from acquisition import _normalized_query_key, _normalized_query_pairs
+
+    pairs, stable = _normalized_query_pairs(query)
+    if not stable:
+        return None
+    normalized: list[tuple[str, str]] = []
+    for key, value in pairs:
+        compact, key_stable = _normalized_query_key(key)
+        if not key_stable:
+            return None
+        normalized.append((compact, value))
+    return normalized
+
+
+def _query_values(query: str, allowed: Iterable[str]) -> dict[str, list[str]] | None:
+    """Values per key when every key decodes stably into ``allowed``; None otherwise.
+
+    Repeats are kept so the caller can decide whether a repeated key is acceptable.
+    """
+    pairs = _query_pairs(query)
+    if pairs is None:
+        return None
+    values: dict[str, list[str]] = {}
+    for key, value in pairs:
+        if key not in allowed:
+            return None
+        values.setdefault(key, []).append(value)
+    return values
+
+
+def _single(values: dict[str, list[str]], key: str) -> str | None:
+    """The exactly-one value of ``key``; None when it is missing or repeated."""
+    found = values.get(key, [])
+    return found[0] if len(found) == 1 else None
+
+
+def _nested_url(value: str) -> tuple[str | None, bool]:
+    """The URL encoded inside a query value (however many times), and whether decoding was stable."""
+    from acquisition import _decode_nested_url
+
+    return _decode_nested_url(value)
+
+
+def _path_segments(parsed: Any) -> list[str]:
+    """The decoded, lower-cased, non-empty segments of a URL path."""
+    return [part for part in unquote(parsed.path).casefold().split("/") if part]
+
+
+def _is_safe_redirect_target(target: str, *, host: str) -> bool:
+    """A redirector's nested destination: canonical, public (syntactically and by DNS), credential-free,
+    and never a redirector URL on the same host (which would be a redirector chain)."""
+    if target != target.strip() or "\\" in target or any(ord(character) < 32 for character in target):
+        return False
+    try:
+        parsed = urlparse(target)
+    except (TypeError, ValueError):
+        return False
+    if not _is_default_https_origin(parsed):
+        return False
+    if _host(parsed.hostname) == _host(host) and _path_segments(parsed)[:1] == ["redirector"]:
+        return False
+    return bool(_is_syntactically_public_https_url(target) and not _contains_secret_query(target) and _is_resolved_public_https_url(target))
+
+
+def is_openathens_redirector_url(url: str, *, tenant: str, host: str = OPENATHENS_REDIRECTOR_HOST) -> bool:
+    """True for ``https://<host>/redirector/<tenant>``, optionally carrying one nested ``url`` target.
+
+    The target must be exactly one cleanly decoded canonical public HTTPS URL (checked syntactically
+    and by DNS), free of credential-bearing queries, and never a redirector URL itself. Other query
+    keys are left to the core's credential-hygiene gate.
+    """
+    try:
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
+        return False
+    if not _is_default_https_origin(parsed) or _host(parsed.hostname) != _host(host):
+        return False
+    if _path_segments(parsed) != ["redirector", _host(tenant)]:
+        return False
+    pairs = _query_pairs(parsed.query)
+    if pairs is None:
+        return False
+    targets = [value for key, value in pairs if key == "url"]
+    if not targets:
+        return True
+    if len(targets) != 1:
+        return False
+    target, stable = _nested_url(targets[0])
+    return bool(stable and target is not None and _is_safe_redirect_target(target, host=host))
+
+
+def openathens_entry_urls(doi: Any, *, tenant: str, host: str = OPENATHENS_REDIRECTOR_HOST) -> dict[str, str] | None:
+    """``{"runtime_url": redirector entry, "recorded_url": "https://doi.org/<DOI>"}`` for a DOI, else None.
+
+    Accepts an already-normalised DOI or any form a citation carries (``doi:`` prefix, doi.org URL);
+    anything that does not normalise cleanly yields None.
+    """
+    normalized = _normalized_citation_doi(doi)
+    if normalized is None:
+        return None
+    recorded_url = f"https://doi.org/{normalized}"
+    return {
+        "runtime_url": f"https://{host}/redirector/{tenant}?url={quote(recorded_url, safe='')}",
+        "recorded_url": recorded_url,
+    }
+
+
+def _alma_resolver(url: str, *, resolver_host: str, resolver_path: str) -> Any:
+    """The parsed Alma OpenURL resolver page of the institution, or None for anything else."""
     try:
         parsed = urlparse(url)
     except (TypeError, ValueError):
         return None
-    if (
-        not _is_default_https_origin(parsed)
-        or (parsed.hostname or "").casefold().rstrip(".") != EBOOK_CENTRAL_HOST
-        or parsed.path != EBOOK_CENTRAL_READER_PATH
-        or parsed.username
-        or parsed.password
-        or parsed.params
-        or parsed.fragment
-    ):
+    if not _is_default_https_origin(parsed) or parsed.params or parsed.fragment:
         return None
-    pairs, query_stable = _normalized_query_pairs(parsed.query)
-    if not query_stable:
+    if _host(parsed.hostname) != _host(resolver_host) or parsed.path != resolver_path:
         return None
-    normalized_pairs: list[tuple[str, str]] = []
-    for key, value in pairs:
-        normalized_key, stable = _normalized_query_key(key)
-        if not stable:
-            return None
-        if strict_query and normalized_key not in EBOOK_CENTRAL_QUERY_KEYS:
-            return None
-        normalized_pairs.append((normalized_key, value))
-
-    def values(key: str) -> list[str]:
-        return [value for candidate_key, value in normalized_pairs if candidate_key == key]
-
-    doc_ids = values("docid")
-    if len(doc_ids) != 1 or not re.fullmatch(r"\d{1,12}", doc_ids[0]):
-        return None
-    page_values = values("ppg")
-    if len(page_values) > 1 or (page_values and not re.fullmatch(r"\d{1,7}", page_values[0])):
-        return None
-    context_values = values("c")
-    if len(context_values) > 1 or (
-        context_values and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", context_values[0])
-    ):
-        return None
-    return doc_ids[0]
+    return parsed
 
 
-def is_ebook_central_reader_url(url: str) -> bool:
-    return bool(
-        _is_resolved_public_https_url(url)
-        and not _contains_secret_query(url)
-        and _ebook_central_reader_doc_id(url)
-    )
+def is_alma_resolver_url(url: str, *, resolver_host: str, resolver_path: str) -> bool:
+    """True for the institution's exact ``https://<resolver_host><resolver_path>`` page, no params/fragment."""
+    return _alma_resolver(url, resolver_host=resolver_host, resolver_path=resolver_path) is not None
 
 
-def _is_approved_openathens_redirector(parsed: Any) -> bool:
-    host = (parsed.hostname or "").casefold().rstrip(".")
-    if host != OPENATHENS_REDIRECTOR_HOST:
-        return False
-    path_parts = [
-        part for part in unquote(parsed.path).casefold().split("/") if part
-    ]
-    return (
-        len(path_parts) == 2
-        and path_parts[0] == "redirector"
-        and path_parts[1] in OPENATHENS_REDIRECTOR_TENANTS
-    )
+def is_alma_provider_service_url(
+    url: str,
+    *,
+    source_url: str,
+    resolver_host: str,
+    resolver_path: str,
+    institution_id: str,
+    customer_id: str,
+) -> bool:
+    """True for the one same-origin ``resolveService`` handoff offered on an accepted resolver page.
 
-
-def _openathens_redirect_target_is_safe(parsed: Any) -> bool:
-    from acquisition import (
-        _normalized_query_pairs,
-        _normalized_query_key,
-        _decode_nested_url,
-    )
-
-    pairs, query_stable = _normalized_query_pairs(parsed.query)
-    if not query_stable:
-        return False
-    target_values = [
-        value
-        for key, value in pairs
-        if _normalized_query_key(key) == ("url", True)
-    ]
-    if not target_values:
-        return True
-    if len(target_values) != 1:
-        return False
-    target, target_stable = _decode_nested_url(target_values[0])
-    if not target_stable or target is None:
-        return False
-    if (
-        target != target.strip()
-        or "\\" in target
-        or any(ord(character) < 32 for character in target)
-    ):
+    ``source_url`` must be the institution's Alma resolver; ``url`` must share its HTTPS origin, use
+    ``/view/action/uresolver.do`` with no params or fragment, carry exactly the keys ``operation``
+    (``resolveService``), ``institutionId``, ``customerId`` and ``package_service_id`` once each, and
+    name the institution's own IDs with a numeric package service ID.
+    """
+    source = _alma_resolver(source_url, resolver_host=resolver_host, resolver_path=resolver_path)
+    if source is None:
         return False
     try:
-        target_parsed = urlparse(target)
-    except (TypeError, ValueError):
-        return False
-    if not _is_default_https_origin(target_parsed):
-        return False
-    if _is_approved_openathens_redirector(target_parsed):
-        return False
-    # Syntactic host sanity (no DNS, not patched in tests) before the resolved
-    # gate, mirroring blackboard-downloader's two-stage guard.
-    if not _is_syntactically_public_https_url(target):
-        return False
-    if _contains_secret_query(target):
-        return False
-    return _is_resolved_public_https_url(target)
-
-
-def is_authenticated_landing_url(url: str) -> bool:
-    """Allow institution-owned entries and one exact WSU provider route.
-
-    Publisher pages reached through one of these authenticated entry points may
-    expose an explicit PDF control, but arbitrary publisher landing URLs are not
-    accepted as initial authenticated-retrieval inputs. Ebook Central's stable
-    WSU reader route is the sole direct provider exception.
-    """
-    if not _is_resolved_public_https_url(url):
-        return False
-    parsed = urlparse(url)
-    if not _is_default_https_origin(parsed) or _contains_secret_query(url):
-        return False
-    if _ebook_central_reader_doc_id(url):
-        return True
-    host = (parsed.hostname or "").lower().rstrip(".")
-    if host in WSU_LIBRARY_LANDING_HOSTS or host == WSU_LEGANTO_HOST:
-        return True
-    if _is_approved_openathens_redirector(parsed):
-        return _openathens_redirect_target_is_safe(parsed)
-    if host == WSU_ALMA_RESOLVER_HOST:
-        return _is_wsu_alma_resolver_url(parsed)
-    return False
-
-
-def is_wsu_alma_provider_service_url(url: str, *, source_url: str) -> bool:
-    """Accept one same-origin WSU Alma full-text service handoff.
-
-    The service URL is intentionally narrower than a normal publisher URL. It
-    is useful only when discovered on a previously accepted WSU Alma resolver
-    page, and it is never persisted after navigation.
-    """
-    from acquisition import _normalized_query_pairs, _normalized_query_key
-
-    if not is_authenticated_landing_url(source_url):
-        return False
-    if not _is_resolved_public_https_url(url) or _contains_secret_query(url):
-        return False
-    try:
-        source = urlparse(source_url)
         target = urlparse(url)
     except (TypeError, ValueError):
         return False
-    source_origin = _normalized_https_origin(source)
-    target_origin = _normalized_https_origin(target)
-    if (
-        not _is_wsu_alma_resolver_url(source)
-        or source_origin is None
-        or source_origin != target_origin
-        or target.path != "/view/action/uresolver.do"
-        or target.params
-        or target.fragment
-    ):
+    if not _is_default_https_origin(target) or _normalized_https_origin(source) != _normalized_https_origin(target):
         return False
-    pairs, query_stable = _normalized_query_pairs(target.query)
-    if not query_stable:
+    if target.path != ALMA_PROVIDER_SERVICE_PATH or target.params or target.fragment:
         return False
-    normalized_keys: list[str] = []
-    for key, _ in pairs:
-        normalized_key, key_stable = _normalized_query_key(key)
-        if (
-            not key_stable
-            or normalized_key not in WSU_ALMA_PROVIDER_SERVICE_QUERY_KEYS
-        ):
-            return False
-        normalized_keys.append(normalized_key)
-    if (
-        len(normalized_keys) != len(WSU_ALMA_PROVIDER_SERVICE_QUERY_KEYS)
-        or set(normalized_keys) != WSU_ALMA_PROVIDER_SERVICE_QUERY_KEYS
-    ):
+    values = _query_values(target.query, ALMA_PROVIDER_SERVICE_QUERY_KEYS)
+    if values is None or values.keys() != ALMA_PROVIDER_SERVICE_QUERY_KEYS:
         return False
-
-    def single_value(key: str) -> str | None:
-        normalized_key = re.sub(r"[^a-z0-9]", "", key.casefold())
-        values = [
-            value
-            for candidate_key, value in pairs
-            if _normalized_query_key(candidate_key) == (normalized_key, True)
-        ]
-        return values[0] if len(values) == 1 else None
-
-    package_service_id = single_value("package_service_id")
+    package_service_id = _single(values, "packageserviceid")
     return bool(
-        single_value("operation") == WSU_ALMA_PROVIDER_SERVICE_OPERATION
-        and single_value("institutionId") == WSU_ALMA_PROVIDER_SERVICE_INSTITUTION
-        and single_value("customerId") == WSU_ALMA_PROVIDER_SERVICE_CUSTOMER
-        and package_service_id
+        package_service_id is not None
         and re.fullmatch(r"\d{1,20}", package_service_id)
+        and _single(values, "operation") == ALMA_PROVIDER_SERVICE_OPERATION
+        and _single(values, "institutionid") == institution_id
+        and _single(values, "customerid") == customer_id
     )
 
 
-def openathens_autoproxy_urls(
-    citation: dict[str, Any],
-) -> tuple[str, str] | None:
-    """Build one fixed WSU OpenAthens navigation from a citation DOI."""
-    doi = _normalized_citation_doi(citation.get("doi"))
-    if doi is None:
+def ebook_central_doc_id(url: str, *, slug: str) -> str | None:
+    """The docID of the institution's stable Ebook Central reader page, or None for anything else.
+
+    Accepts only ``https://ebookcentral.proquest.com/lib/<slug>/reader.action`` without params or
+    fragment, exactly one ``docID`` of 1-12 digits, an optional ``ppg`` of 1-7 digits, an optional ``c``
+    of ``[A-Za-z0-9_-]{1,32}``, and no other query key.
+    """
+    try:
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
         return None
-    target_url = f"https://doi.org/{doi}"
-    runtime_url = OPENATHENS_AUTOPROXY_SCHEME.replace(
-        "%u",
-        quote(target_url, safe=""),
-    )
-    if not is_authenticated_landing_url(runtime_url):
+    if not _is_default_https_origin(parsed) or _host(parsed.hostname) != EBOOK_CENTRAL_HOST:
         return None
-    return target_url, runtime_url
+    if parsed.path != f"/lib/{slug}/reader.action" or parsed.params or parsed.fragment:
+        return None
+    values = _query_values(parsed.query, EBOOK_CENTRAL_QUERY_KEYS)
+    if values is None:
+        return None
+    doc_id = _single(values, "docid")
+    if doc_id is None or not re.fullmatch(r"\d{1,12}", doc_id):
+        return None
+    pages, contexts = values.get("ppg", []), values.get("c", [])
+    if len(pages) > 1 or (pages and not re.fullmatch(r"\d{1,7}", pages[0])):
+        return None
+    if len(contexts) > 1 or (contexts and not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", contexts[0])):
+        return None
+    return doc_id
+
+
+def is_ebook_central_reader_url(url: str, *, slug: str) -> bool:
+    """True for the institution's stable Ebook Central reader route (see ebook_central_doc_id)."""
+    return ebook_central_doc_id(url, slug=slug) is not None
 
 
 # ---------------------------------------------------------------------------
-# Provider identity gates (reuse publisher_discovery)
+# Gate wrappers: shared safety checks around the active adapter
 # ---------------------------------------------------------------------------
 
 
-def _authenticated_provider_page_identity(
-    url: str,
-) -> tuple[str, str] | None:
+def _is_safe_entry_url(url: str) -> bool:
+    """A resolved public HTTPS URL on the default port with no credentials anywhere."""
+    try:
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
+        return False
+    return bool(_is_default_https_origin(parsed) and not _contains_secret_query(url) and _is_resolved_public_https_url(url))
+
+
+def is_authenticated_landing_url(url: str) -> bool:
+    """Allow the adapter's own entries: landings, resolver, redirector, reader routes.
+
+    Publisher pages reached through one of these authenticated entry points may expose an
+    explicit PDF control, but arbitrary publisher landing URLs are not accepted as initial
+    authenticated-retrieval inputs. Without a configured adapter every entry is rejected
+    (fail-closed); a broken configured plugin fails loud.
+    """
+    adapter = current_adapter()
+    return bool(_is_safe_entry_url(url) and adapter.is_landing_url(url))
+
+
+def is_authenticated_provider_service_url(url: str, *, source_url: str) -> bool:
+    """Accept one adapter-approved same-origin full-text service handoff.
+
+    Narrower than a publisher URL: useful only when discovered on a previously accepted
+    ``source_url``, and never persisted after navigation.
+    """
+    adapter = current_adapter()
+    if not is_authenticated_landing_url(source_url) or not _is_safe_entry_url(url):
+        return False
+    return bool(adapter.is_provider_service_url(url, source_url=source_url))
+
+
+def is_authenticated_reader_url(url: str) -> bool:
+    """The adapter's stable ebook reader route (the sole direct provider landing exception)."""
+    adapter = current_adapter()
+    return bool(_is_safe_entry_url(url) and adapter.is_reader_url(url))
+
+
+def authenticated_entry_urls(*, doi: str | None = None, isbn: str | None = None, title: str | None = None) -> dict[str, str] | None:
+    """The adapter's one fixed entitled navigation for a citation, or None.
+
+    The DOI is normalised here so a plugin only ever embeds a canonical value. Both
+    returned URLs must pass the shared safety gate and ``runtime_url`` must itself be
+    an authenticated landing URL of the same adapter.
+    """
+    def clean(value: Any) -> str | None:
+        return str(value or "").strip() or None
+
+    entry = current_adapter().entry_urls(doi=_normalized_citation_doi(doi), isbn=clean(isbn), title=clean(title))
+    if not isinstance(entry, dict):
+        return None
+    runtime_url, recorded_url = entry.get("runtime_url"), entry.get("recorded_url")
+    if not isinstance(runtime_url, str) or not isinstance(recorded_url, str):
+        return None
+    if not (_is_safe_entry_url(recorded_url) and is_authenticated_landing_url(runtime_url)):
+        return None
+    return {"runtime_url": runtime_url, "recorded_url": recorded_url}
+
+
+# ---------------------------------------------------------------------------
+# Provider identity gates (vendor-generic; reuse publisher_discovery)
+# ---------------------------------------------------------------------------
+
+
+def _authenticated_provider_page_identity(url: str) -> tuple[str, str] | None:
     """Return a registry-backed provider and exact article identity."""
-    if (
-        not _is_resolved_public_https_url(url)
-        or _contains_secret_query(url)
-    ):
+    if not _is_resolved_public_https_url(url) or _contains_secret_query(url):
         return None
     return publisher_discovery.provider_page_identity(url)
 
@@ -552,9 +752,7 @@ def is_supported_authenticated_provider_page_url(url: str) -> bool:
     return _authenticated_provider_page_identity(url) is not None
 
 
-def _authenticated_provider_pdf_identity(
-    url: str,
-) -> tuple[str, str] | None:
+def _authenticated_provider_pdf_identity(url: str) -> tuple[str, str] | None:
     """Return a registry-backed provider and exact PDF identity."""
     if _contains_secret_query(url):
         return None
@@ -569,9 +767,9 @@ def is_supported_authenticated_provider_pdf(
     """Allow only provider attachment routes proven by the Zotero-aligned pilot.
 
     The zotero-generic-metadata adapter path is intentionally not automated
-    here (it was a DOM-extraction branch in blackboard-downloader that depended
-    on browser state). The agent-driven protocol handles generic metadata
-    discovery manually per references/wsu-institutional-acquisition.md.
+    here (it was a DOM-extraction branch that depended on browser state). The
+    agent-driven protocol handles generic metadata discovery manually per
+    references/institutional-access.md.
     """
     if control.kind != "pdf" or not control.href:
         return False
@@ -590,15 +788,10 @@ def is_supported_authenticated_provider_pdf(
     declared_doi = _normalized_citation_doi(control.citation_doi)
     if declared_doi is None:
         return False
-    if (
-        pdf_identity[0] in {"tandfonline", "wiley"}
-        and declared_doi != pdf_identity[1]
-    ):
+    if pdf_identity[0] in {"tandfonline", "wiley"} and declared_doi != pdf_identity[1]:
         return False
     if citation is not None:
         expected_doi = _normalized_citation_doi(citation.get("doi"))
         if expected_doi is None or expected_doi != declared_doi:
             return False
     return True
-
-

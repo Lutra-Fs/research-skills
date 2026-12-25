@@ -58,7 +58,7 @@ exit-code = "0" / "1" / "2" / "3" / "4" / "75" / "130"
 | Exit code | Meaning |
 |---|---|
 | `0` | Completed (including `access` when it produces the requested handoff; `data` states `needs_action`) |
-| `1` | Failure or partial provider/acquisition failure |
+| `1` | Failure or partial provider/acquisition failure, or a configured institutional adapter plugin that fails to load or validate (`invalid_institution_adapter`) |
 | `2` | Invalid input or unknown ID |
 | `3` | Integrity or schema block (including `existing_unverified`) |
 | `4` | Missing dependency or no automatic route found (`resolve`) |
@@ -71,6 +71,9 @@ Key payload fields:
 - `files.data[]`: `id`, `record_id`, `path`, `file_path`, `exists`, `sha256`, `size`, `accepted_by`, `validation`, `attempt_id`, `created_at`, plus live `availability`, `current_sha256`, `original_hash_matches`, and `current_validation` / `availability_error` when bytes changed. `files --selected` includes missing selected records with `availability: missing`.
 - `acquire.data`: `total`, `available`, `missing`, `missing_ids`, `records[]` (`full_text`, `file_path`, `why`, `next`). `full_text` reflects files verified on disk; full attempt logs live in `history --kind attempts`.
 - `search.data`: `providers`, `raw_hits`, `unique_records`, `search_id`, `records`. Provider errors remain visible alongside healthy sources; zero hits with healthy provider has status `success` and count `0`.
+- `doctor.data.institutional_adapter`: `configured`, `valid` (`null` when unconfigured), `id`, `label`, `source` (`environment` = `LITERATURE_INSTITUTION_PLUGIN`, `default_path` = `~/.config/literature-cli/adapter.py`, `null` when unconfigured), `path`, `login_skill`, `error`. A configured plugin that fails to load or validate exits `1` with the offending field in `error`.
+- `sources.data.institutional`: one string; it names the loaded adapter or names the two configuration locations when none is loaded.
+- `access.data`: `status` (`needs_action`), `entry_url`, `recorded_url` (the stable `https://doi.org/<DOI>` form), `candidate_urls`, `institutional_adapter` (`{configured: false}` or `{configured: true, id, login_skill}`), `next_action`, plus `page_url` and `candidates` when `--page` was supplied. Without an adapter `entry_url` and `recorded_url` are `null` and `candidate_urls` empty; a broken configured plugin exits `1`.
 - `history --kind searches`: rows include `raw_hits` and `unique_records`.
 - `--dry-run`: zero network, credential lookup, database write, or file publication; previews the local operation plan.
 
