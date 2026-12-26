@@ -1,28 +1,20 @@
-#!/usr/bin/env python3
 """Public resolvers, bounded downloads, and document validation. No project persistence."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import importlib.util
-import ipaddress
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
-import sys
 import tempfile
-import threading
 import unicodedata
 from difflib import SequenceMatcher
-from html import unescape as html_unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 
@@ -32,6 +24,7 @@ except ImportError:  # pragma: no cover - exercised through the reported validat
     PdfReader = None
 
 import credentials
+from net import file_sha256, is_resolved_public_https_url, normalize_doi, redact_for_output, redact_url
 
 
 OPENALEX = "https://api.openalex.org"
@@ -48,8 +41,6 @@ DEFAULT_TIMEOUT = 30
 MAX_PDF_BYTES = 250 * 1024 * 1024
 MAX_HTML_BYTES = 2 * 1024 * 1024
 MAX_LANDING_PAGES = 6
-URL_COMPONENT_DECODE_LIMIT = 6
-NESTED_URL_DEPTH_LIMIT = 6
 BROWSER_HINTS = ("openathens", "ezproxy", "login", "signin", "shibboleth")
 _EXTRA_BROWSER_HINTS: tuple[str, ...] = ()
 
@@ -71,15 +62,6 @@ def _headers(extra: dict[str, str] | None = None) -> dict[str, str]:
     if extra:
         result.update(extra)
     return result
-
-
-def normalize_doi(value: Any) -> str | None:
-    if not value:
-        return None
-    text = str(value).strip()
-    text = re.sub(r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)", "", text, flags=re.I)
-    match = re.search(r"10\.\d{4,9}/\S+", text, flags=re.I)
-    return match.group(0).rstrip(" .;,)").lower() if match else None
 
 
 def normalize_isbn(value: Any) -> str | None:
@@ -175,377 +157,8 @@ def normalize_urls(value: Any) -> list[str]:
 
 
 def _is_safe_public_https_url(url: str | None) -> bool:
-    try:
-        parsed = urlparse(str(url or ""))
-        host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
-            return False
-        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
-            return False
-        try:
-            literal = ipaddress.ip_address(host)
-            return literal.is_global
-        except ValueError:
-            pass
-        addresses = {
-            ipaddress.ip_address(item[4][0])
-            for item in socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
-        }
-        return bool(addresses) and all(address.is_global for address in addresses)
-    except (OSError, ValueError):
-        return False
-
-
-_ALWAYS_SECRET_QUERY_KEYS = {
-    "accesstoken",
-    "apikey",
-    "assertion",
-    "auth",
-    "authorization",
-    "awsaccesskeyid",
-    "clientsecret",
-    "code",
-    "credential",
-    "googleaccessid",
-    "idtoken",
-    "jwt",
-    "key",
-    "keypairid",
-    "nonce",
-    "oauthsignature",
-    "oauthtoken",
-    "oauthverifier",
-    "password",
-    "passwd",
-    "refreshtoken",
-    "relaystate",
-    "samlart",
-    "samlrequest",
-    "samlresponse",
-    "secret",
-    "session",
-    "sessionid",
-    "sharedaccesssignature",
-    "sig",
-    "sigalg",
-    "signature",
-    "state",
-    "subscriptionkey",
-    "ticket",
-    "token",
-}
-_COMPOUND_SECRET_QUERY_KEY_MARKERS = {
-    "accesstoken",
-    "apikey",
-    "assertion",
-    "authorization",
-    "authcode",
-    "clientsecret",
-    "codeverifier",
-    "cookie",
-    "credential",
-    "csrf",
-    "devicecode",
-    "idtoken",
-    "jwt",
-    "nonce",
-    "oauth",
-    "password",
-    "passwd",
-    "privatekey",
-    "refreshtoken",
-    "relaystate",
-    "saml",
-    "secret",
-    "sessid",
-    "session",
-    "sharedaccesssignature",
-    "signature",
-    "subscriptionkey",
-    "ticket",
-    "token",
-    "usercode",
-    "xsrf",
-}
-
-
-def _bounded_html_unescape(value: str) -> tuple[str, bool]:
-    current = str(value)
-    for _ in range(URL_COMPONENT_DECODE_LIMIT):
-        decoded = html_unescape(current)
-        if decoded == current:
-            return current, True
-        current = decoded
-    return current, html_unescape(current) == current
-
-
-def _bounded_component_decode(value: Any) -> tuple[str, bool]:
-    current = str(value)
-    for _ in range(URL_COMPONENT_DECODE_LIMIT):
-        decoded = html_unescape(unquote(current))
-        if decoded == current:
-            return current, True
-        current = decoded
-    return current, html_unescape(unquote(current)) == current
-
-
-def _normalized_query_pairs(query: str) -> tuple[list[tuple[str, str]], bool]:
-    normalized, stable = _bounded_html_unescape(query)
-    if not stable:
-        return [], False
-    try:
-        return parse_qsl(
-            normalized,
-            keep_blank_values=True,
-            max_num_fields=256,
-        ), True
-    except ValueError:
-        return [], False
-
-
-def _normalized_query_key(key: str) -> tuple[str, bool]:
-    decoded, stable = _bounded_component_decode(key)
-    decoded = unicodedata.normalize("NFKC", decoded)
-    return re.sub(r"[^a-z0-9]", "", decoded.casefold()), stable
-
-
-def _compact_query_key(key: str) -> str:
-    return _normalized_query_key(key)[0]
-
-
-def _is_secret_compact_key(key: str) -> bool:
-    return bool(
-        key in _ALWAYS_SECRET_QUERY_KEYS
-        or key.startswith(("xamz", "xgoog"))
-        or any(marker in key for marker in _COMPOUND_SECRET_QUERY_KEY_MARKERS)
-    )
-
-
-def _secret_query_keys(pairs: list[tuple[str, str]]) -> set[str]:
-    keys = {_compact_query_key(key) for key, _ in pairs}
-    secrets = {
-        key
-        for key in keys
-        if _is_secret_compact_key(key)
-    }
-    signed_url = bool(
-        keys & {"awsaccesskeyid", "googleaccessid", "keypairid", "signature"}
-        or any(key.startswith(("xamz", "xgoog")) for key in keys)
-    )
-    if signed_url:
-        secrets.update(keys & {"expires", "policy"})
-    if "sig" in keys:
-        secrets.update(
-            keys
-            & {
-                "se",
-                "si",
-                "sip",
-                "ske",
-                "skoid",
-                "sks",
-                "skt",
-                "sktid",
-                "skv",
-                "sp",
-                "spr",
-                "sr",
-                "st",
-                "sv",
-            }
-        )
-    return secrets
-
-
-def _strip_path_parameters(path: str) -> str:
-    """Remove literal or repeatedly encoded matrix parameters from a URL path."""
-    return "/".join(
-        re.split(r";|%(?:25)*3b", segment, maxsplit=1, flags=re.I)[0]
-        for segment in str(path).split("/")
-    )
-
-
-def _sanitize_url_path(path: str) -> str:
-    """Remove path segments that encode nested URLs or credential assignments."""
-    sanitized: list[str] = []
-    for segment in _strip_path_parameters(path).split("/"):
-        decoded, stable = _bounded_component_decode(segment)
-        if (
-            not stable
-            or re.search(r"https?://", decoded, flags=re.I)
-            or re.search(r"//[^/\s]*@", decoded)
-            or _value_contains_secret_assignment(decoded)
-        ):
-            sanitized.append("redacted")
-        else:
-            sanitized.append(segment)
-    return "/".join(sanitized)
-
-
-def _decode_nested_url(value: Any) -> tuple[str | None, bool]:
-    """Reveal an encoded URL without decoding its already-visible internals."""
-    current = str(value)
-    for _ in range(URL_COMPONENT_DECODE_LIMIT + 1):
-        current, html_stable = _bounded_html_unescape(current)
-        if re.match(r"^[a-z][a-z0-9+.-]*://", current, flags=re.I):
-            return current, html_stable
-        decoded = unquote(current)
-        if decoded == current:
-            return None, html_stable
-        current = decoded
-    return None, False
-
-
-def _value_contains_secret_assignment(value: Any) -> bool:
-    decoded, stable = _bounded_component_decode(value)
-    if not stable:
-        return True
-    if "=" not in decoded:
-        return False
-    queryish = re.sub(r"[?#;]", "&", decoded)
-    pairs, query_stable = _normalized_query_pairs(queryish)
-    if not query_stable:
-        return True
-    if any(not _normalized_query_key(key)[1] for key, _ in pairs):
-        return True
-    return bool(_secret_query_keys(pairs))
-
-
-def _is_auth_callback_url(parsed: Any) -> bool:
-    decoded_path, _ = _bounded_component_decode(parsed.path)
-    path_parts = {
-        part for part in decoded_path.casefold().split("/") if part
-    }
-
-    def callback_part(part: str) -> bool:
-        stem = part.split(".", 1)[0]
-        return bool(
-            stem
-            in {
-                "auth",
-                "authenticate",
-                "callback",
-                "login",
-                "oidc",
-                "saml",
-                "signin",
-                "signin-oidc",
-            }
-            or stem.endswith(("-callback", "_callback"))
-            or stem.startswith(("callback-", "callback_"))
-        )
-
-    return any(callback_part(part) for part in path_parts)
-
-
-def _redact_url(url: str, *, _depth: int = 0) -> str:
-    try:
-        parsed = urlparse(url)
-        if parsed.scheme.lower() not in {"http", "https"}:
-            return url
-        host = parsed.hostname or ""
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        netloc = f"{host}:{parsed.port}" if parsed.port else host
-        safe_path = _sanitize_url_path(parsed.path)
-        pairs, query_stable = _normalized_query_pairs(parsed.query)
-        if not query_stable:
-            return parsed._replace(
-                netloc=netloc,
-                path=safe_path,
-                params="",
-                query="",
-                fragment="",
-            ).geturl()
-        if _is_auth_callback_url(parsed):
-            return parsed._replace(
-                netloc=netloc,
-                path=safe_path,
-                params="",
-                query="",
-                fragment="",
-            ).geturl()
-        secret_keys = _secret_query_keys(pairs)
-        public_query: list[tuple[str, str]] = []
-        for key, value in pairs:
-            compact_key, key_stable = _normalized_query_key(key)
-            if not key_stable or compact_key in secret_keys:
-                continue
-            nested_url, nested_stable = _decode_nested_url(value)
-            if not nested_stable:
-                continue
-            if nested_url is not None:
-                if _depth >= NESTED_URL_DEPTH_LIMIT:
-                    continue
-                if urlparse(nested_url).scheme.casefold() not in {"http", "https"}:
-                    continue
-                value = _redact_url(nested_url, _depth=_depth + 1)
-                if value == "<redacted-url>":
-                    continue
-            elif _value_contains_secret_assignment(value):
-                continue
-            public_query.append((key, value))
-        return parsed._replace(
-            netloc=netloc,
-            path=safe_path,
-            params="",
-            query=urlencode(public_query, doseq=True),
-            fragment="",
-        ).geturl()
-    except (TypeError, ValueError):
-        return "<redacted-url>"
-
-
-def _sanitize_string(value: str) -> str:
-    redacted_urls = re.sub(
-        r"https?://[^\s\"'<>]+",
-        lambda match: _redact_url(match.group(0)),
-        value,
-        flags=re.I,
-    )
-    redacted_urls = re.sub(
-        r"(?<![:/\w])//[^\s\"'<>]+",
-        lambda match: _redact_url(
-            "https:" + match.group(0)
-        ).removeprefix("https:"),
-        redacted_urls,
-    )
-    redacted_urls = re.sub(
-        r"(?P<path>(?<![:/\w])/(?!/)[^\s?#]*)\?[^\s#]+",
-        lambda match: match.group("path"),
-        redacted_urls,
-    )
-
-    def redact_assignment(match: re.Match[str]) -> str:
-        compact, stable = _normalized_query_key(match.group("key"))
-        if (
-            not stable
-            or _is_secret_compact_key(compact)
-            or _value_contains_secret_assignment(match.group("value"))
-        ):
-            return f"{match.group('key')}=<redacted>"
-        return match.group(0)
-
-    return re.sub(
-        r"(?P<key>[\w%.\-\[\]]+(?:[\s_-]+[\w%.\-\[\]]+){0,2})\s*="
-        r"(?P<value>[^&\s#]+)",
-        redact_assignment,
-        redacted_urls,
-        flags=re.UNICODE,
-    )
-
-
-def redact_for_output(value: Any) -> Any:
-    if isinstance(value, dict):
-        secrets = {'token','accesstoken','refreshtoken','idtoken','apikey','authorization','cookie','cookies','password','secret','passuri','sessionid','ticket','signature','samlresponse','samlrequest'}
-        return {key: ('[REDACTED]' if re.sub(r'[^a-z0-9]','',str(key).casefold()) in secrets else redact_for_output(item)) for key, item in value.items()}
-    if isinstance(value, list):
-        return [redact_for_output(item) for item in value]
-    if isinstance(value, tuple):
-        return [redact_for_output(item) for item in value]
-    if isinstance(value, str):
-        return _sanitize_string(value)
-    return value
+    """Backward-compatible seam over net.is_resolved_public_https_url (tests patch this name)."""
+    return is_resolved_public_https_url(url)
 
 
 def normalize_citation(row: dict[str, Any], index: int = 0) -> dict[str, Any]:
@@ -750,7 +363,7 @@ def _credential_warning(provider: str, code: str | None) -> str | None:
     if not code:
         return None
     safe_code = code if re.fullmatch(r"[a-z0-9_]{1,64}", code) else "access_failed"
-    return f"{provider} API credential unavailable ({safe_code}); anonymous access attempted"
+    return f"{provider} API credential {credentials.status_hint(safe_code)} ({safe_code}); anonymous access attempted"
 
 
 def _openalex_mailto() -> str | None:
@@ -1130,7 +743,7 @@ def _discover_public_pdf_urls(landing_url: str, timeout: int) -> tuple[list[str]
     attempt: dict[str, Any] = {
         "source": "public_landing_page",
         "action": "discover_pdf_urls",
-        "url": _redact_url(landing_url),
+        "url": redact_url(landing_url),
         "status": "failed",
     }
     if _is_browser_url(landing_url):
@@ -1154,7 +767,7 @@ def _discover_public_pdf_urls(landing_url: str, timeout: int) -> tuple[list[str]
                 allow_redirects=False,
             ) as response:
                 attempt["http_status"] = response.status_code
-                attempt["final_url"] = _redact_url(response.url or current_url)
+                attempt["final_url"] = redact_url(response.url or current_url)
                 content_type = str(response.headers.get("content-type") or "").lower()
                 attempt["content_type"] = content_type
                 if response.status_code in {301, 302, 303, 307, 308}:
@@ -1463,7 +1076,7 @@ def _pdftotext_identity_text(
             timeout=20,
         )
         if completed.returncode != 0:
-            trace["error"] = _sanitize_string(
+            trace["error"] = redact_for_output(
                 completed.stderr.decode("utf-8", errors="replace")[:500]
                 or f"pdftotext exited {completed.returncode}"
             )
@@ -1473,66 +1086,8 @@ def _pdftotext_identity_text(
         trace["chars"] = len(text)
         return text, trace
     except (OSError, subprocess.SubprocessError) as exc:
-        trace["error"] = _sanitize_string(str(exc))
+        trace["error"] = redact_for_output(str(exc))
         return "", trace
-
-
-def _ocr_identity_text(
-    path: Path,
-    *,
-    first_page: int = 1,
-    last_page: int = 8,
-    max_chars: int = 40_000,
-) -> tuple[str, dict[str, Any]]:
-    """Use local OCR only for scanned front matter with no extractable text."""
-    pdftoppm = shutil.which("pdftoppm")
-    tesseract = shutil.which("tesseract")
-    trace: dict[str, Any] = {
-        "backend": "tesseract",
-        "available": bool(pdftoppm and tesseract),
-        "used": False,
-        "pages": [first_page, last_page],
-        "error": None,
-    }
-    if not (pdftoppm and tesseract):
-        return "", trace
-    try:
-        with tempfile.TemporaryDirectory(prefix="lit-acq-ocr-") as temp_dir:
-            prefix = str(Path(temp_dir) / "page")
-            rendered = subprocess.run(
-                [pdftoppm, "-f", str(first_page), "-l", str(last_page), "-r", "150", "-jpeg", str(path), prefix],
-                check=False,
-                capture_output=True,
-                timeout=45,
-            )
-            if rendered.returncode != 0:
-                trace["error"] = _sanitize_string(rendered.stderr.decode("utf-8", errors="replace")[:500])
-                return "", trace
-            chunks: list[str] = []
-            for image in sorted(Path(temp_dir).glob("page-*.jpg")):
-                completed = subprocess.run(
-                    [tesseract, str(image), "stdout", "-l", "eng"],
-                    check=False,
-                    capture_output=True,
-                    timeout=30,
-                )
-                if completed.returncode == 0:
-                    chunks.append(completed.stdout.decode("utf-8", errors="replace"))
-            text = "\n".join(chunks)[:max_chars]
-            trace["used"] = bool(text.strip())
-            trace["chars"] = len(text)
-            return text, trace
-    except (OSError, subprocess.SubprocessError) as exc:
-        trace["error"] = _sanitize_string(str(exc))
-        return "", trace
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _edition_candidates(value: Any) -> set[int]:
@@ -1545,7 +1100,7 @@ def _edition_candidates(value: Any) -> set[int]:
     return {edition for match in matches if (edition := normalize_edition(match)) is not None}
 
 
-def _expected_page_bounds(value: Any) -> tuple[int, int] | None:
+def expected_page_bounds(value: Any) -> tuple[int, int] | None:
     text = str(value or "")
     numbers = [int(item) for item in re.findall(r"\b\d{1,6}\b", text)]
     if len(numbers) != 2:
@@ -1562,7 +1117,7 @@ def _expected_page_bounds(value: Any) -> tuple[int, int] | None:
 
 
 def _expected_page_span(value: Any) -> int | None:
-    bounds = _expected_page_bounds(value)
+    bounds = expected_page_bounds(value)
     return bounds[1] - bounds[0] + 1 if bounds else None
 
 
@@ -1773,20 +1328,20 @@ def _extract_identity_evidence(
     )
     isbn_identity = bool(expected_isbn and isbn_found and not edition_conflict)
 
-    expected_page_bounds = _expected_page_bounds(citation.get("pages"))
+    citation_page_bounds = expected_page_bounds(citation.get("pages"))
     expected_page_span = _expected_page_span(citation.get("pages"))
     page_range_complete = expected_page_span is None or page_count >= expected_page_span
     page_span_exact = bool(expected_page_span is not None and page_count == expected_page_span)
     document_page_bounds = _document_page_bounds(
         poppler_text or pypdf_front_text,
         page_count,
-        expected_page_bounds,
+        citation_page_bounds,
     )
     document_page_range_correction = bool(
-        expected_page_bounds
+        citation_page_bounds
         and document_page_bounds
-        and document_page_bounds[1] == expected_page_bounds[1]
-        and abs(document_page_bounds[0] - expected_page_bounds[0]) == 1
+        and document_page_bounds[1] == citation_page_bounds[1]
+        and abs(document_page_bounds[0] - citation_page_bounds[0]) == 1
     )
     page_range_complete_or_corrected = bool(
         page_range_complete
@@ -1834,7 +1389,7 @@ def _extract_identity_evidence(
     )
     printed_page_labels = _printed_page_label_evidence(
         page_texts,
-        expected_page_bounds,
+        citation_page_bounds,
         opening_non_page_numbers=(
             {
                 number
@@ -1929,7 +1484,7 @@ def _extract_identity_evidence(
         "expected_title": expected_title,
         "expected_year": expected_year,
         "expected_container_title": expected_container_title,
-        "expected_page_bounds": expected_page_bounds,
+        "expected_page_bounds": citation_page_bounds,
         "expected_page_span": expected_page_span,
         "expected_chapter_number": expected_chapter_number,
         "has_identity": has_identity,
@@ -2201,7 +1756,7 @@ def _check_pdf_integrity_core(path: Path) -> tuple[dict[str, Any], Any]:
         if not result["eof_marker_valid"]:
             result["errors"].append("missing PDF EOF marker; download may be incomplete")
             return result, None
-        result["sha256"] = _file_sha256(path)
+        result["sha256"] = file_sha256(path)
         if PdfReader is None:
             result["errors"].append("pypdf is not installed")
             return result, None
@@ -2215,7 +1770,7 @@ def _check_pdf_integrity_core(path: Path) -> tuple[dict[str, Any], Any]:
         return result, reader
     except Exception as exc:
         result["errors"].append(
-            f"PDF parse failed: {_sanitize_string(str(exc))}"
+            f"PDF parse failed: {redact_for_output(str(exc))}"
         )
         return result, None
 
@@ -2225,7 +1780,7 @@ def check_pdf_integrity(path: Path) -> dict[str, Any]:
 
     No citation needed. Trusted sources (publisher direct, institutional
     entitlement) stop here: the file is the right file because the source is
-    authoritative, so the 467-line identity resolver is unnecessary overhead.
+    authoritative, so the bibliographic identity checks are unnecessary overhead.
 
     Returns a subset of :func:`validate_pdf`'s shape:
 
@@ -2236,8 +1791,7 @@ def check_pdf_integrity(path: Path) -> dict[str, Any]:
     - ``decision_trace`` with ``decision`` and a ``checks`` dict whose only
       key is ``pdf_integrity``
 
-    Untrusted sources must call :func:`check_pdf_identity` (or
-    :func:`validate_pdf`) for full identity validation.
+    Untrusted sources must call :func:`validate_pdf` for full identity validation.
     """
     core, _reader = _check_pdf_integrity_core(path)
     return {
@@ -2261,17 +1815,6 @@ def check_pdf_integrity(path: Path) -> dict[str, Any]:
             "decision": "invalid_response" if not core["valid"] else "ambiguous_match",
         },
     }
-
-
-def check_pdf_identity(path: Path, citation: dict[str, Any]) -> dict[str, Any]:
-    """Full validation: structural integrity + bibliographic identity match.
-
-    Equivalent to :func:`validate_pdf`; the alias makes the integrity/identity
-    layering explicit at the call site. Use this for untrusted sources where
-    the identity gate is required (third-party repositories, Anna's Archive,
-    unknown sites).
-    """
-    return validate_pdf(path, citation)
 
 
 def validate_pdf(path: Path, citation: dict[str, Any]) -> dict[str, Any]:
@@ -2331,12 +1874,10 @@ def validate_pdf(path: Path, citation: dict[str, Any]) -> dict[str, Any]:
         pypdf_front_text = _pdf_text(reader, limit_pages=1, max_chars=40_000)
         pypdf_text = _pdf_text(reader)
         poppler_text, poppler_trace = _pdftotext_identity_text(path, last_page=1)
-        ocr_text = ""
-        ocr_trace: dict[str, Any] | None = None
         front_text = "\n".join(
             _front_matter(part) for part in (pypdf_front_text, poppler_text) if part
         )
-        text = "\n".join(part for part in (pypdf_text, poppler_text, ocr_text) if part)
+        text = "\n".join(part for part in (pypdf_text, poppler_text) if part)
         result["decision_trace"]["text_extraction"] = [
             {
                 "backend": "pypdf",
@@ -2346,8 +1887,6 @@ def validate_pdf(path: Path, citation: dict[str, Any]) -> dict[str, Any]:
             },
             poppler_trace,
         ]
-        if ocr_trace is not None:
-            result["decision_trace"]["text_extraction"].append(ocr_trace)
         page_texts = _pdf_page_texts(reader)
         normalized_body = normalize_text(text)
         if len(normalized_body) >= 200:
@@ -2382,19 +1921,12 @@ def validate_pdf(path: Path, citation: dict[str, Any]) -> dict[str, Any]:
         return result
     except Exception as exc:
         result["errors"].append(
-            f"PDF parse failed: {_sanitize_string(str(exc))}"
+            f"PDF parse failed: {redact_for_output(str(exc))}"
         )
         return result
 
 
-def _safe_filename(citation: dict[str, Any]) -> str:
-    first_author = _surname(citation.get("authors", [""])[0]) if citation.get("authors") else ""
-    title = re.sub(r"[^A-Za-z0-9._ -]+", "_", str(citation.get("title") or citation.get("request_id") or "paper"))
-    parts = [part for part in (first_author, str(citation.get("year") or ""), title[:80]) if part]
-    return "_".join(parts).replace(" ", "_").strip("._") or "paper"
-
-
-def _download_to_temp(url: str, directory: Path, timeout: int) -> tuple[Path | None, dict[str, Any]]:
+def download_to_temp(url: str, directory: Path, timeout: int) -> tuple[Path | None, dict[str, Any]]:
     attempt: dict[str, Any] = {"source": "direct_pdf", "action": "download", "url": url, "status": "failed"}
     if _is_browser_url(url):
         attempt["error"] = "authentication required"
@@ -2411,7 +1943,7 @@ def _download_to_temp(url: str, directory: Path, timeout: int) -> tuple[Path | N
                 return None, attempt
             with requests.get(current_url, headers=_headers(), timeout=timeout, stream=True, allow_redirects=False) as response:
                 attempt["http_status"] = response.status_code
-                attempt["final_url"] = _redact_url(response.url or current_url)
+                attempt["final_url"] = redact_url(response.url or current_url)
                 attempt["content_type"] = response.headers.get("content-type")
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import ipaddress
 import re
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import InitVar, dataclass
+from functools import partial
 from html import unescape as html_unescape
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 from urllib.parse import (
     ParseResult,
     parse_qsl,
@@ -16,46 +15,18 @@ from urllib.parse import (
     urlunparse,
 )
 
-DOI_PATTERN = re.compile(r"^10\.\d{4,9}/[-._;()+/:a-z0-9]+$", re.IGNORECASE)
-DNS_LABEL_PATTERN = re.compile(
-    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-    re.IGNORECASE,
+import net
+from net import (
+    ALWAYS_SECRET_QUERY_KEYS,
+    AUTH_PATH_SEGMENTS,
+    AUTH_QUERY_KEYS,
+    MAX_QUERY_FIELDS,
+    bounded_component_decode,
+    normalized_query_key,
 )
-GENERIC_SOURCE_SIGNALS = (
-    "citation_pdf_url",
-    "application_pdf_link",
-    "embed",
-)
-AUTH_PATH_SEGMENTS = {
-    "auth",
-    "authorize",
-    "callback",
-    "login",
-    "logout",
-    "oauth",
-    "oauth2",
-    "saml",
-    "signin",
-    "sign-in",
-    "sso",
-}
-AUTH_QUERY_KEYS = {
-    "assertion",
-    "callback",
-    "code",
-    "redirect_uri",
-    "returnurl",
-    "samlresponse",
-    "state",
-    "ticket",
-}
-PRIVATE_HOST_SUFFIXES = (
-    ".home",
-    ".internal",
-    ".lan",
-    ".local",
-    ".localhost",
-)
+
+# Provider identity compares whole DOIs only: the strict normaliser from net.
+normalize_doi = partial(net.normalize_doi, strict=True)
 MAX_URL_DECODE_ROUNDS = 6
 MAX_EVIDENCE_URL_LENGTH = 8_192
 MAX_METADATA_DOI_VALUES = 8
@@ -114,28 +85,6 @@ SECRET_QUERY_KEY_MARKERS = {
 }
 
 
-def normalize_doi(value: object) -> str | None:
-    """Return a conservative lower-case DOI, or ``None`` for non-DOI input."""
-    text = str(value or "").strip()
-    if len(text) > 512:
-        return None
-    text = re.sub(r"^doi\s*:\s*", "", text, flags=re.IGNORECASE)
-    text = re.sub(
-        r"^https?://(?:dx\.)?doi\.org/",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
-    try:
-        text = unquote(text)
-    except ValueError:
-        return None
-    text = text.strip().rstrip(".,;")
-    if not DOI_PATTERN.fullmatch(text):
-        return None
-    return text.lower()
-
-
 def _decoded_path_without_traversal(path: str) -> str | None:
     decoded = str(path or "")
     for _ in range(MAX_URL_DECODE_ROUNDS):
@@ -160,62 +109,36 @@ def _decoded_path_without_traversal(path: str) -> str | None:
     return decoded
 
 
-def _bounded_decode(value: object) -> str | None:
-    decoded = str(value or "")
-    for _ in range(MAX_URL_DECODE_ROUNDS):
-        try:
-            next_value = html_unescape(unquote(decoded))
-        except ValueError:
-            return None
-        if next_value == decoded:
-            return decoded
-        decoded = next_value
-    try:
-        return decoded if html_unescape(unquote(decoded)) == decoded else None
-    except ValueError:
-        return None
-
-
-def _normalized_query_key(key: str) -> str | None:
-    decoded = _bounded_decode(key)
-    if decoded is None:
-        return None
-    return re.sub(
-        r"[^a-z0-9]",
-        "",
-        unicodedata.normalize("NFKC", decoded).casefold(),
-    )
-
-
 def _query_is_stable_and_non_secret(query: str) -> bool:
-    normalized = _bounded_decode(query)
-    if normalized is None:
+    """Reject any query that fails to decode, carries a secret or auth key, or hides an assignment in a value."""
+    normalized, stable = bounded_component_decode(query)
+    if not stable:
         return False
     try:
         pairs = parse_qsl(
             normalized,
             keep_blank_values=True,
-            max_num_fields=256,
+            max_num_fields=MAX_QUERY_FIELDS,
         )
     except ValueError:
         return False
     for raw_key, raw_value in pairs:
-        key = _normalized_query_key(raw_key)
+        key, key_stable = normalized_query_key(raw_key)
         if (
-            key is None
-            or key in SECRET_QUERY_KEYS
-            or key.startswith(("xamz", "xgoog"))
-            or any(marker in key for marker in SECRET_QUERY_KEY_MARKERS)
+            not key_stable
+            or key in ALWAYS_SECRET_QUERY_KEYS
+            or key in AUTH_QUERY_KEYS
+            or net.is_secret_compact_key(key)
         ):
             return False
-        value = _bounded_decode(raw_value)
-        if value is None:
+        value, value_stable = bounded_component_decode(raw_value)
+        if not value_stable:
             return False
         compact_value = re.sub(r"\s+", "", value).casefold()
         if re.search(
             r"(?:^|[?&;])(?:token|session|signature|code|state)=",
             compact_value,
-        ):
+        ) or net.value_contains_secret_assignment(raw_value):
             return False
     return True
 
@@ -257,37 +180,14 @@ def _safe_public_https_parts(url: str) -> tuple[str, int, str] | None:
         return None
     try:
         parsed = urlparse(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        port = parsed.port
+        host = (parsed.hostname or "").casefold().rstrip(".")
     except (TypeError, ValueError):
         return None
 
     if (
-        parsed.scheme.lower() != "https"
-        or not host
-        or parsed.username is not None
-        or parsed.password is not None
-        or port not in (None, 443)
+        not net.is_syntactically_public_https_url(url, require_default_port=True, allow_public_ip_literals=False)
         or not _query_is_stable_and_non_secret(parsed.query)
     ):
-        return None
-    if (
-        host == "localhost"
-        or host.endswith(PRIVATE_HOST_SUFFIXES)
-        or "." not in host
-        or len(host) > 253
-        or any(
-            not DNS_LABEL_PATTERN.fullmatch(label)
-            for label in host.split(".")
-        )
-    ):
-        return None
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        # Literal IPs are never acceptable, even if globally routable.
         return None
 
     decoded_path = _decoded_path_without_traversal(parsed.path)
@@ -312,11 +212,6 @@ def _safe_public_https_parts(url: str) -> tuple[str, int, str] | None:
         return None
 
     return host, 443, decoded_path
-
-
-def is_safe_runtime_url(url: str) -> bool:
-    """Check the fail-closed URL boundary for a passive browser GET."""
-    return _safe_public_https_parts(url) is not None
 
 
 def _origin(url: str) -> tuple[str, int] | None:
@@ -461,14 +356,6 @@ class PdfCandidate:
         }
 
 
-@runtime_checkable
-class PublisherProbe(Protocol):
-    adapter_id: str
-
-    def discover(self, page: PageEvidence) -> Sequence[PdfCandidate]:
-        """Return safe passive candidates without downloading or mutating state."""
-
-
 @dataclass(frozen=True)
 class StrictProviderRoute:
     """Exact landing/PDF routes already proven by the institutional pilot."""
@@ -574,8 +461,8 @@ def _strict_provider_url_parts(
 
 
 def _sciencedirect_pdf_query_is_bounded(query: str) -> bool:
-    normalized = _bounded_decode(query)
-    if normalized is None:
+    normalized, stable = bounded_component_decode(query)
+    if not stable:
         return False
     try:
         pairs = parse_qsl(
@@ -589,9 +476,9 @@ def _sciencedirect_pdf_query_is_bounded(query: str) -> bool:
         return False
     values: dict[str, str] = {}
     for raw_key, value in pairs:
-        key = _normalized_query_key(raw_key)
+        key, key_stable = normalized_query_key(raw_key)
         if (
-            key is None
+            not key_stable
             or key in values
             or key not in {"download", "isdtmredir", "md5", "pid"}
         ):
@@ -656,14 +543,6 @@ def provider_pdf_identity(url: str) -> tuple[str, str] | None:
             return None
         return route.provider_id, route.identity(match)
     return None
-
-
-def provider_allows_browser_stream(provider_id: str) -> bool:
-    normalized = str(provider_id or "").strip().casefold()
-    return any(
-        route.provider_id == normalized and route.browser_stream
-        for route in STRICT_PROVIDER_ROUTES
-    )
 
 
 @dataclass(frozen=True)

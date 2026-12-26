@@ -24,10 +24,13 @@ def append(folder, kind, body):
     body = " ".join(body.split())
     path = folder / LOG
     stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z")
-    with path.open("a", encoding="utf-8") as f:
-        if path.stat().st_size == 0:
-            f.write("# Writing log\n\nAppend-only. Add entries with wlog.py; never rewrite earlier ones.\n")
-        f.write(f"\n- {stamp} | {kind} | {body}\n")
+    try:
+        with path.open("a", encoding="utf-8") as f:
+            if path.stat().st_size == 0:
+                f.write("# Writing log\n\nAppend-only. Add entries with wlog.py; never rewrite earlier ones.\n")
+            f.write(f"\n- {stamp} | {kind} | {body}\n")
+    except OSError as exc:
+        sys.exit(f"cannot write to {path}: {exc.strerror or exc}")
     print(f"logged: {kind} | {body}")
 
 
@@ -36,7 +39,8 @@ def entries(folder):
     if not path.exists():
         return []
     rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # A stray non-UTF-8 byte must not hide the rest of an append-only audit log.
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         m = re.match(r"- (\S+ \S+ \S+) \| ([^|]+) \| (.*)", line)
         if m:
             rows.append((m.group(1), m.group(2).strip(), m.group(3)))
@@ -86,9 +90,15 @@ def status(folder):
         f = f if f.is_absolute() else folder / f
         if not f.exists():
             print(f"warning   build file not found: {path}")
-        elif hashlib.sha256(f.read_bytes()).hexdigest() != digest:
-            edited = True
-            print(f"warning   {f.name} changed since the last build: rerun wlog.py build and check")
+        else:
+            try:
+                changed = hashlib.sha256(f.read_bytes()).hexdigest() != digest
+            except OSError as exc:
+                print(f"warning   build file unreadable: {path} ({type(exc).__name__})")
+            else:
+                if changed:
+                    edited = True
+                    print(f"warning   {f.name} changed since the last build: rerun wlog.py build and check")
     nxt = None
     for n, stage in enumerate(STAGES):
         if stage not in latest:
@@ -132,6 +142,8 @@ def main():
     sub.add_parser("status")
     a = p.parse_args()
     folder = pathlib.Path(a.dir).expanduser()
+    if not folder.is_dir():
+        sys.exit(f"folder not found: {folder} (run from the assignment folder or pass --dir)")
     if a.cmd == "status":
         return status(folder)
     if a.cmd == "gate":
@@ -145,7 +157,12 @@ def main():
     if a.cmd == "build":
         f = pathlib.Path(a.file).expanduser()
         target = f if f.is_absolute() else folder / f
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        if not target.is_file():
+            sys.exit(f"build file not found: {target}")
+        try:
+            digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError as exc:
+            sys.exit(f"cannot read build file {target}: {exc.strerror or exc}")
         render_flag = "rendered" if a.rendered else f"no-render={a.no_render}"
         return append(folder, "build", f"{f} | words={a.words} | sha256={digest} | {render_flag}")
     if a.cmd == "answer":

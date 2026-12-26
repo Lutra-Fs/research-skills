@@ -4,14 +4,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 import fcntl
 import json
-import os
 import sqlite3
 import uuid
 
 import acquisition as acq
-from acquisition import normalize_citation, normalize_text, redact_for_output
+from acquisition import normalize_citation, normalize_text
+from net import file_sha256, redact_for_output
 
 SCHEMA_VERSION = 1
+READ_ONLY_BUSY_TIMEOUT = 2.0
 SCHEMA = '''
 CREATE TABLE records (
  id TEXT PRIMARY KEY, doi TEXT, entity_key TEXT, selection TEXT NOT NULL DEFAULT 'unselected'
@@ -83,7 +84,11 @@ class Project:
         if not existed and not create:
             raise Error('No literature.sqlite found; import citations or run a project search first')
         mode = 'rwc' if create else 'rw' if writable else 'ro'
-        self.db = sqlite3.connect(':memory:', timeout=0) if memory else sqlite3.connect(self.path.as_uri() + '?mode=' + mode, uri=True, timeout=0)
+        # Writers hold the project flock, so they fail fast; readers only ever contend with a
+        # writer's brief commit, which a short busy timeout absorbs instead of raising "database is locked".
+        self.db = (sqlite3.connect(':memory:', timeout=0) if memory
+                   else sqlite3.connect(self.path.as_uri() + '?mode=' + mode, uri=True,
+                                        timeout=READ_ONLY_BUSY_TIMEOUT if mode == 'ro' else 0))
         self.db.row_factory = sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
         if not existed:
@@ -192,10 +197,10 @@ class Project:
             row['exists'] = path.is_file()
             row['file_path'] = str(path)
             if check:
-                self._check_registered_file(row)
+                self.check_registered_file(row)
         return data
 
-    def _check_registered_file(self, row):
+    def check_registered_file(self, row):
         """Assess current bytes without rewriting an attachment or its attestation."""
         row['availability'] = 'missing'
         row['original_hash_matches'] = False
@@ -209,7 +214,7 @@ class Project:
                 row['availability'] = 'unverified'
                 row['availability_error'] = f'Local PDF exceeds the {acq.MAX_PDF_BYTES}-byte validation limit'
                 return
-            current_hash = acq._file_sha256(path)
+            current_hash = file_sha256(path)
             row['current_sha256'] = current_hash
             row['original_hash_matches'] = current_hash == row['sha256']
             if row['original_hash_matches']:

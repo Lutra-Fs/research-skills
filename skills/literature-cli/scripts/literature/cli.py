@@ -1,9 +1,23 @@
 #!/usr/bin/env python3
-"""Shared, local CLI for literature review and acquisition."""
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "requests>=2.32,<3",
+#   "pypdf>=6,<8",
+# ]
+# ///
+"""Shared, local CLI for literature review and acquisition.
+
+Run it as ``uv run "<SKILL_ROOT>/scripts/literature/cli.py" <command>``: uv reads the PEP 723 block
+above and provisions ``requests`` and ``pypdf`` on a Python 3.11+ interpreter. Inside an activated
+virtual environment built from ``scripts/literature/requirements.txt``, ``python3 cli.py`` behaves
+the same way. Keep the two dependency lists in sync (tests/test_cli.py checks it).
+"""
 from pathlib import Path
 import argparse
 import contextlib
 import csv
+import importlib.util
 import io
 import json
 import sqlite3
@@ -12,9 +26,26 @@ import sys
 # Resolve the directory symlink before importing the single shared runtime.
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 
+DESCRIPTIONS = {
+  'doctor':'Inspect local runtime and optional credentials adapter without reading secrets',
+  'sources':'List supported search and resolution sources', 'search':'Search scholarly sources, optionally saving project facts',
+  'import':'Import external RIS, JSON or JSONL citations', 'show':'Read exact records or a bounded project list',
+  'select':'Select records for review', 'exclude':'Exclude records with a reason', 'similar':'Suggest similar titles without merging',
+  'resolve':'Locate full-text candidates for exact project records', 'acquire':'Get and validate full text for an explicit selection',
+  'access':'Produce institutional entry points and validate supplied page evidence',
+  'attach':'Validate, preserve and register a downloaded PDF', 'validate':'Validate a PDF or project files',
+  'files':'Query registered paths and actual file existence', 'history':'Read searches, hits and acquisition attempts',
+  'export':'Export records as JSONL, RIS or CSV',
+  'details':'Read an exact Semantic Scholar paper ID or DOI:identifier'}
+# Global options that take a value, for inferring the subcommand before argparse runs.
+_VALUE_OPTIONS = ('--project', '--format')
+DEPENDENCY_REMEDY = ('Run through uv (`uv run "<SKILL_ROOT>/scripts/literature/cli.py" ...`), which installs the '
+                     'PEP 723 dependencies on Python 3.11+, or install scripts/literature/requirements.txt into the '
+                     'active virtual environment')
+
 
 def emit(command, data=None, *, code=0, errors=None, output='json', meta=None):
-    from acquisition import redact_for_output
+    from net import redact_for_output
     meta = meta or {}
     errors = errors or (meta.get('errors') if code else None)
     if code and not errors:
@@ -62,19 +93,8 @@ def build_parser():
     p.set_defaults(project=None,format='json',dry_run=False)
     common(p)
     subs=p.add_subparsers(dest='command',required=True,parser_class=Parser)
-    descriptions={
-      'doctor':'Inspect local runtime and optional credentials adapter without reading secrets',
-      'sources':'List supported search and resolution sources', 'search':'Search scholarly sources, optionally saving project facts',
-      'import':'Import external RIS, JSON or JSONL citations', 'show':'Read exact records or a bounded project list',
-      'select':'Select records for review', 'exclude':'Exclude records with a reason', 'similar':'Suggest similar titles without merging',
-      'resolve':'Locate full-text candidates for exact project records', 'acquire':'Get and validate full text for an explicit selection',
-      'access':'Produce institutional entry points and validate supplied page evidence',
-      'attach':'Validate, preserve and register a downloaded PDF', 'validate':'Validate a PDF or project files',
-      'files':'Query registered paths and actual file existence', 'history':'Read searches, hits and acquisition attempts',
-      'export':'Export records as JSONL, RIS or CSV',
-      'details':'Read an exact Semantic Scholar paper ID or DOI:identifier'}
     parsers={}
-    for name,description in descriptions.items():
+    for name,description in DESCRIPTIONS.items():
         sub=subs.add_parser(name,help=description,description=description);common(sub);parsers[name]=sub
     sub=parsers['search'];sub.add_argument('query');sub.add_argument('--source',default='oa',help='Comma-separated oa,s2,cr,pm,eric,trove or all');sub.add_argument('--limit',type=int,default=10,help='Maximum hits per source, 1–100')
     parsers['import'].add_argument('--input',required=True,help='RIS/JSON/JSONL file or - for JSON stdin')
@@ -103,7 +123,7 @@ def build_parser():
 
 
 def rows_export(rows,kind):
-    from acquisition import redact_for_output
+    from net import redact_for_output
     rows=redact_for_output(rows)
     if kind=='jsonl':
         return ''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows)
@@ -132,30 +152,55 @@ def rows_export(rows,kind):
     return ''.join(chunks)
 
 
+def runtime_checks():
+    """The doctor.data facts, probed dynamically: interpreter, each dependency, SQLite, credential mode."""
+    import acquisition as acq
+    import institutional
+    return {'python':{'version':sys.version.split()[0],'supported':sys.version_info>=(3,11)},
+            'requests':{'available':importlib.util.find_spec('requests') is not None},
+            'pypdf':{'available':acq.PdfReader is not None},
+            'sqlite':{'version':sqlite3.sqlite_version},
+            'credential_injection':{'mode':'environment','optional':True,'secrets_read':False},
+            'institutional_adapter':institutional.institution_adapter_status()}
+
+
+def dependency_errors(checks):
+    """One dependency_missing error per unmet runtime requirement, each naming its remedy."""
+    errors=[]
+    if not checks['python']['supported']:
+        errors.append({'code':'dependency_missing',
+                       'message':f"Python {checks['python']['version']} is running; Python 3.11 or newer is required",
+                       'next_action':'Run through uv, which selects a matching interpreter, or activate a Python 3.11+ virtual environment'})
+    for name in ('requests','pypdf'):
+        if not checks[name]['available']:
+            errors.append({'code':'dependency_missing','message':f'{name} is not importable; {name} is required',
+                           'next_action':DEPENDENCY_REMEDY})
+    return errors
+
+
 def execute(args):
     import acquisition as acq
-    import credentials
     import institutional
     import search
     import workflows as w
+    from net import file_sha256
     from store import Error,Project,now,writer_lock
     command=args.command
     if args.format == 'paths' and command != 'files':
         raise Error('Only files supports --format paths', 2, 'invalid_input')
     if command in {'acquire','attach','validate'} and acq.PdfReader is None:
-        raise Error('pypdf is required; install bundled requirements.txt',4,'dependency_missing')
+        raise Error('pypdf is required for validate, attach and acquire; run through uv or install scripts/literature/requirements.txt into the active virtual environment',4,'dependency_missing')
     if hasattr(args,'limit') and not 1<=args.limit<=1000:
         raise Error('--limit must be between 1 and 1000')
     if getattr(args,'offset',0)<0:raise Error('--offset must be non-negative')
     if hasattr(args,'timeout') and not 1<=args.timeout<=300:raise Error('--timeout must be between 1 and 300')
     if command=='doctor':
-        adapter=institutional.institution_adapter_status()
-        checks={'python':{'version':sys.version.split()[0],'supported':sys.version_info>=(3,11)},
-                'requests':{'available':True},'pypdf':{'available':acq.PdfReader is not None},
-                'sqlite':{'version':sqlite3.sqlite_version},
-                'proton_pass':{'injection':'pass-cli run','optional':True,'secrets_read':False},
-                'institutional_adapter':adapter}
-        if not checks['python']['supported'] or not acq.PdfReader:return checks,4
+        checks=runtime_checks()
+        missing=dependency_errors(checks)
+        if missing:
+            args._meta['errors']=missing
+            return checks,4
+        adapter=checks['institutional_adapter']
         if adapter['configured'] and not adapter['valid']:
             args._meta['errors']=[{'code':'invalid_institution_adapter','message':adapter['error'],
                 'next_action':'Fix the adapter plugin (contract: references/institutional-access.md) or unset LITERATURE_INSTITUTION_PLUGIN, then rerun doctor'}]
@@ -173,8 +218,7 @@ def execute(args):
     inputs=w.load_input(args.input) if command=='import' else None
     if command=='details':
         if args.dry_run:return {'paper_id':args.id,'network_requested':False},0
-        search.REQUEST_TIMEOUT=args.timeout
-        response=search._request_s2(f'{search.S2_BASE_URL}/paper/{args.id}',{'fields':'title,year,abstract,authors,citationCount,venue,externalIds,url,openAccessPdf'})
+        response=search.request_s2(f'{search.S2_BASE_URL}/paper/{args.id}',{'fields':'title,year,abstract,authors,citationCount,venue,externalIds,url,openAccessPdf'},timeout=args.timeout)
         if response.status_code!=200:raise Error(f'Semantic Scholar HTTP {response.status_code}',1,'provider_error')
         return response.json(),0
     if command=='search' and not args.project:
@@ -242,7 +286,7 @@ def execute(args):
                 elif ids:data=[r for r in data if r['record_id'] in ids]
                 total=len(data);data=data[args.offset:args.offset+args.limit]
                 for row in data:
-                    if row.get('sha256'):project._check_registered_file(row)
+                    if row.get('sha256'):project.check_registered_file(row)
                 args._meta['page']={'returned':len(data),'total':total,'offset':args.offset,
                     'next_offset':args.offset+len(data) if args.offset+len(data)<total else None}
                 return data,0
@@ -290,7 +334,7 @@ def execute(args):
                 if not rows:raise Error('No registered files to validate')
                 for row in rows:
                     path=project.file_path(row['path']);saved=row['validation']
-                    unchanged=path.is_file() and acq._file_sha256(path)==row['sha256']
+                    unchanged=path.is_file() and file_sha256(path)==row['sha256']
                     trusted=row['accepted_by']=='trusted_source' and unchanged
                     result=w.validation(path,project.get(row['record_id']),saved.get('source_url') if trusted else None,saved.get('acceptance_reason') if trusted else None)
                     result['original_hash_matches']=result.get('sha256')==row['sha256']
@@ -330,20 +374,56 @@ def main(argv=None):
         emit(getattr(args,'command',None),code=130,errors=[{'code':'interrupted','message':'Interrupted; rerun the same explicit acquisition selection to recover'}],meta={'warnings':captured(buf)});return 130
     except Exception as exc:
         from store import Error
+        # Every message below is sanitized by emit's redact_for_output before it is printed.
         if isinstance(exc,Error):code,kind,message=exc.code,exc.kind,str(exc)
-        elif isinstance(exc,sqlite3.DatabaseError):code,kind,message=3,'database_error','Database is locked, damaged, or inconsistent'
+        elif isinstance(exc,sqlite3.DatabaseError):
+            detail=str(exc)
+            if 'locked' in detail.lower() or 'busy' in detail.lower():
+                code,kind,message=75,'lock_busy','Project database is busy with another writer; rerun the same command'
+            else:
+                code,kind,message=3,'database_error',f'Database error: {detail[:200]}'
         elif isinstance(exc,(OSError,ValueError)):code,kind,message=2,'input_or_io_error',str(exc)
-        else:code,kind,message=1,'internal_error',f'Operation failed ({type(exc).__name__})'
+        else:code,kind,message=1,'internal_error',f'Operation failed ({type(exc).__name__}: {str(exc)[:200]})'
         emit(getattr(args,'command',None),code=code,errors=[{'code':kind,'message':message}],meta={'warnings':captured(buf)});return code
 
 
+def help_requested(argv):
+    """True when ``-h``/``--help`` is an option token, i.e. anything before a bare ``--``.
+
+    After ``--`` argparse treats it as a positional (a query or record ID), so help is not requested.
+    """
+    for token in argv:
+        if token=='--':return False
+        if token in ('-h','--help'):return True
+    return False
+
+
+def command_name(argv):
+    """The subcommand argparse would dispatch to, or None.
+
+    Skips option tokens and the values of the global options that take one (``--project DIR``,
+    ``--format json``); the first remaining token is the subcommand when it is a known one.
+    """
+    skip_value=False
+    for token in argv:
+        if skip_value:skip_value=False;continue
+        if token=='--':return None
+        if token in _VALUE_OPTIONS:skip_value=True;continue
+        if token.startswith('-'):continue
+        return token if token in DESCRIPTIONS else None
+    return None
+
+
 if __name__=='__main__':
-    # doctor/help remain useful when optional dependencies are absent.
-    try:
-        if not any(flag in sys.argv for flag in ('--help','-h')):
-            import requests
-    except ImportError:
-        print(json.dumps({'schema_version':1,'command':'doctor' if 'doctor' in sys.argv else None,'ok':False,
-         'data':{'requests':{'available':False}},'errors':[{'code':'dependency_missing','message':'Install the bundled requirements.txt in a local Python 3.11+ virtual environment'}],'exit_code':4}))
+    # Help stays available without any dependency; every other command needs requests (and pypdf for
+    # validate/attach/acquire), so a missing one is reported as a dependency_missing envelope.
+    argv=sys.argv[1:]
+    if not help_requested(argv) and importlib.util.find_spec('requests') is None:
+        missing=[name for name in ('requests','pypdf') if importlib.util.find_spec(name) is None]
+        print(json.dumps({'schema_version':1,'command':command_name(argv),'ok':False,
+            'data':{'requests':{'available':False},'pypdf':{'available':'pypdf' not in missing}},
+            'errors':[{'code':'dependency_missing','message':f'{name} is not importable; {name} is required by every command except --help',
+                       'next_action':DEPENDENCY_REMEDY} for name in missing],
+            'exit_code':4}))
         raise SystemExit(4)
     raise SystemExit(main())

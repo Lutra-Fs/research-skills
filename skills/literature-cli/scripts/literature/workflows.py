@@ -8,13 +8,13 @@ import re
 import shutil
 import tempfile
 import time
-from dataclasses import asdict
 
 import acquisition as acq
 import institutional
 import publisher_discovery as publisher
 import search
-from store import Error, Project, dump, now, uid
+from net import contains_secret_query, file_sha256, is_syntactically_public_https_url, redact_url
+from store import Error, dump, now, uid
 
 SOURCES = {'oa': ('OpenAlex', search.search_oa), 's2': ('Semantic Scholar', search.search_s2),
            'cr': ('Crossref', search.search_cr), 'pm': ('PubMed', search.search_pm),
@@ -169,7 +169,7 @@ def similar(project, threshold):
 
 def validation(path, citation, trusted_source=None, reason=None):
     if trusted_source:
-        if not reason or not institutional._is_syntactically_public_https_url(trusted_source) or institutional._contains_secret_query(trusted_source):
+        if not reason or not is_syntactically_public_https_url(trusted_source) or contains_secret_query(trusted_source):
             raise Error('Trusted attachment requires a stable HTTPS source URL and an explicit acceptance reason')
         result = acq.check_pdf_integrity(path)
         result['identity_match'] = None
@@ -177,7 +177,7 @@ def validation(path, citation, trusted_source=None, reason=None):
         result['accepted_by'] = 'trusted_source'
         result['source_url'], result['acceptance_reason'] = trusted_source, reason
         if citation.get('item_type') == 'chapter':
-            bounds = acq._expected_page_bounds(citation.get('pages'))
+            bounds = acq.expected_page_bounds(citation.get('pages'))
             if not bounds or result.get('page_count') != bounds[1]-bounds[0]+1:
                 result['valid'] = False
                 result['errors'].append('Trusted chapter attachment must match one explicit inclusive page span')
@@ -203,7 +203,7 @@ def _safe_target(project, citation, sha):
 def publish(project, aid, citation, temp, result):
     target = _safe_target(project, citation, result['sha256'])
     # Never replace a same-name local edit, including one at our deterministic name.
-    if target.exists() and (target.is_symlink() or acq._file_sha256(target) != result['sha256']):
+    if target.exists() and (target.is_symlink() or file_sha256(target) != result['sha256']):
         target = target.with_name(target.stem + '-' + uid('copy') + '.pdf')
     details = {'target':project.stored_path(target), 'temp':project.stored_path(temp),
                'sha256':result['sha256'], 'validation':result}
@@ -214,7 +214,7 @@ def publish(project, aid, citation, temp, result):
     try:
         os.link(temp,target)
     except FileExistsError:
-        if target.is_symlink() or acq._file_sha256(target) != result['sha256']:
+        if target.is_symlink() or file_sha256(target) != result['sha256']:
             raise Error('Publication target changed; existing file preserved',3,'publication_conflict')
     descriptor = os.open(target.parent, os.O_RDONLY)
     try:
@@ -242,11 +242,11 @@ def recover(project):
             for path in (target, temp):
                 if not path.resolve().is_relative_to(project.root) or path.is_symlink():
                     raise Error('Unsafe recovery path',3,'integrity')
-            if target.is_file() and acq._file_sha256(target) == details['sha256']:
+            if target.is_file() and file_sha256(target) == details['sha256']:
                 _register_prepared(project,row['id'],row['record_id'],details)
                 temp.unlink(missing_ok=True)
                 continue
-            if temp.is_file() and acq._file_sha256(temp) == details['sha256']:
+            if temp.is_file() and file_sha256(temp) == details['sha256']:
                 publish(project,row['id'],project.get(row['record_id']),temp,details['validation'])
                 continue
         project.finish(row['id'],'interrupted',{'error':'Previous attempt interrupted before a recoverable publication',**details})
@@ -271,7 +271,7 @@ def attach(project, rid, path, *, trusted_source=None, reason=None):
     temp = Path(name)
     shutil.copyfile(path,temp)
     # A file edited while being attached cannot inherit the earlier validation.
-    if acq._file_sha256(temp) != result['sha256']:
+    if file_sha256(temp) != result['sha256']:
         temp.unlink()
         project.finish(aid,'failed',{'error':'Source changed while attaching'})
         raise Error('Source changed while attaching',1,'source_changed')
@@ -326,7 +326,7 @@ def acquire(project, ids, *, timeout=30, refresh=False):
         staging.mkdir(exist_ok=True)
         success=False
         for url in urls:
-            temp, outcome = acq._download_to_temp(url,staging,timeout)
+            temp, outcome = acq.download_to_temp(url,staging,timeout)
             outcomes.append(outcome)
             if not temp:
                 continue
@@ -335,7 +335,7 @@ def acquire(project, ids, *, timeout=30, refresh=False):
             if not checked['accepted']:
                 temp.unlink(missing_ok=True)
                 continue
-            checked['source_url'] = acq._redact_url(url)
+            checked['source_url'] = redact_url(url)
             result = publish(project,aid,citation,temp,checked)
             result['resolution'] = resolved
             result['download_attempts'] = outcomes

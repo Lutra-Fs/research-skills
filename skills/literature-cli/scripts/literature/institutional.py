@@ -23,14 +23,14 @@ so each lives here once as a public helper: the OpenAthens redirector with its n
 ``resolveService`` handoff (``is_alma_resolver_url``, ``is_alma_provider_service_url``) and the ProQuest
 Ebook Central ``/lib/<slug>/reader.action`` route (``ebook_central_doc_id``, ``is_ebook_central_reader_url``).
 They sit on public URL-safety primitives (``is_public_https_url``, ``is_resolved_public_https_url``,
-``contains_secret_query``) that an adapter for any other vendor composes the same way. An adapter
+``contains_secret_query``) that an adapter for any other vendor composes the same way; the primitives
+themselves live once in the stdlib-only ``net`` module. An adapter
 imports only public names from this module, never ``acquisition`` or a ``_``-prefixed helper.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import ipaddress
 import os
 import re
 import sys
@@ -40,10 +40,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 
+import net
 import publisher_discovery
+from net import contains_secret_query, decode_nested_url, normalized_query_key, normalized_query_pairs
 
 
-NESTED_URL_DEPTH_LIMIT = 6
 PLUGIN_ENV_VAR = "LITERATURE_INSTITUTION_PLUGIN"
 DEFAULT_ADAPTER_PATH = "~/.config/literature-cli/adapter.py"
 PLUGIN_SOURCE_ENVIRONMENT = "environment"
@@ -233,7 +234,7 @@ def _validate_adapter(adapter: Any, *, path: Path, source: str) -> Institutional
 
 def _apply_browser_hints(adapter: InstitutionalAdapter | None) -> None:
     try:
-        from acquisition import set_browser_hints
+        from acquisition import set_browser_hints  # public name; lazy so this module loads without requests
     except ImportError:
         return
     set_browser_hints(adapter.browser_hints if adapter else ())
@@ -282,141 +283,12 @@ def _normalized_https_origin(parsed: Any) -> tuple[str, int] | None:
 
 
 def _is_resolved_public_https_url(url: str) -> bool:
-    """A resolved public HTTPS URL with no userinfo, resolved to global IPs.
+    """A default-port public HTTPS URL whose host resolves (DNS) to global addresses only.
 
-    Wraps acquisition._is_safe_public_https_url (which already performs the DNS
-    global-address check and rejects localhost/.local/.internal).
+    Thin, patchable seam over ``net.is_resolved_public_https_url``: tests patch this name to keep
+    the gates offline while the syntactic half of the check still runs.
     """
-    from acquisition import _is_safe_public_https_url
-
-    return _is_safe_public_https_url(url)
-
-
-def _is_syntactically_public_https_url(url: str) -> bool:
-    """Fast host sanity check WITHOUT DNS resolution.
-
-    Rejects localhost/.local/.internal suffixes and literal private/loopback IPs, but
-    does NOT call getaddrinfo, so tests that patch _is_resolved_public_https_url still
-    catch syntactic private-host attempts without needing network.
-    """
-    try:
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
-            return False
-        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
-            return False
-        try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
-            address = None
-        if address is not None and (
-            address.is_loopback
-            or address.is_link_local
-            or address.is_private
-            or address.is_reserved
-            or address.is_unspecified
-        ):
-            return False
-        return True
-    except ValueError:
-        return False
-
-
-def _path_parameters_contain_secret(parsed: Any) -> bool:
-    combined = str(parsed.path or "")
-    if getattr(parsed, "params", ""):
-        combined += ";" + str(parsed.params)
-    from acquisition import _bounded_component_decode, _normalized_query_key, _is_secret_compact_key, _value_contains_secret_assignment
-
-    decoded, stable = _bounded_component_decode(combined)
-    if not stable:
-        return True
-    parameters = [
-        parameter
-        for segment in decoded.split("/")
-        for parameter in segment.split(";")[1:]
-        if parameter
-    ]
-    for parameter in parameters:
-        key = parameter.split("=", 1)[0]
-        compact, key_stable = _normalized_query_key(key)
-        if not key_stable or _is_secret_compact_key(compact):
-            return True
-        if _value_contains_secret_assignment(parameter):
-            return True
-    return False
-
-
-def _path_contains_secret_reference(parsed: Any) -> bool:
-    combined = str(parsed.path or "")
-    if getattr(parsed, "params", ""):
-        combined += ";" + str(parsed.params)
-    from acquisition import _bounded_component_decode, _value_contains_secret_assignment
-
-    decoded, stable = _bounded_component_decode(combined)
-    return bool(
-        not stable
-        or re.search(r"https?://", decoded, flags=re.I)
-        or re.search(r"//[^/\s]*@", decoded)
-        or _value_contains_secret_assignment(decoded)
-    )
-
-
-def _contains_secret_query(url: str, *, _depth: int = 0) -> bool:
-    """Reject credential-bearing landing URLs, including encoded targets."""
-    from acquisition import (
-        _normalized_query_pairs,
-        _normalized_query_key,
-        _secret_query_keys,
-        _value_contains_secret_assignment,
-        _decode_nested_url,
-    )
-
-    try:
-        parsed = urlparse(url)
-        pairs, query_stable = _normalized_query_pairs(parsed.query)
-    except (TypeError, ValueError):
-        return True
-    if not query_stable:
-        return True
-    if _path_parameters_contain_secret(parsed) or _path_contains_secret_reference(parsed):
-        return True
-    if any(not _normalized_query_key(key)[1] for key, _ in pairs):
-        return True
-    if _secret_query_keys(pairs):
-        return True
-    if parsed.fragment and _value_contains_secret_assignment(parsed.fragment):
-        return True
-    for _, value in pairs:
-        nested_url, nested_stable = _decode_nested_url(value)
-        if not nested_stable:
-            return True
-        if nested_url is not None:
-            if _depth >= NESTED_URL_DEPTH_LIMIT:
-                return True
-            if _contains_secret_query(nested_url, _depth=_depth + 1):
-                return True
-        elif _value_contains_secret_assignment(value):
-            return True
-    return False
-
-
-def _normalized_citation_doi(value: Any) -> str | None:
-    """Normalize only a DOI value supplied in the citation itself.
-
-    Stricter than acquire.normalize_doi (fullmatch, rejects double-encoding);
-    load-bearing for the authenticated-provider DOI-equality checks and for
-    building adapter entry URLs.
-    """
-    text = str(value or "").strip()
-    text = re.sub(r"^(?:doi\s*:\s*|https?://(?:dx\.)?doi\.org/)", "", text, flags=re.I)
-    decoded = unquote(text).rstrip(" .;,")
-    if unquote(decoded) != decoded:
-        return None
-    if not re.fullmatch(r"10\.\d{4,9}/[-._;()+/:A-Za-z0-9]+", decoded, flags=re.I):
-        return None
-    return decoded.casefold()
+    return net.is_resolved_public_https_url(url, require_default_port=True)
 
 
 # ---------------------------------------------------------------------------
@@ -427,25 +299,16 @@ def _normalized_citation_doi(value: Any) -> str | None:
 def is_public_https_url(url: str) -> bool:
     """A default-port HTTPS origin without userinfo on a syntactically public host; no DNS lookup.
 
-    Rejects localhost, ``.local``/``.internal`` suffixes and literal private, loopback, link-local,
-    reserved or unspecified addresses. The core gates additionally require contains_secret_query and
+    Rejects localhost, ``.local``/``.internal``/… suffixes, illegal DNS labels and literal
+    non-global addresses. The core gates additionally require contains_secret_query and
     is_resolved_public_https_url; compose all three to match them on a URL the core has not checked.
     """
-    try:
-        parsed = urlparse(url)
-    except (TypeError, ValueError):
-        return False
-    return bool(_is_default_https_origin(parsed) and _is_syntactically_public_https_url(url))
+    return net.is_syntactically_public_https_url(url, require_default_port=True)
 
 
 def is_resolved_public_https_url(url: str) -> bool:
-    """A public HTTPS URL whose host resolves (DNS) to global addresses only; the check the core gates run."""
+    """A public HTTPS URL on the default port whose host resolves (DNS) to global addresses only."""
     return _is_resolved_public_https_url(url)
-
-
-def contains_secret_query(url: str) -> bool:
-    """True when the path, query or fragment carries credentials, including encoded nested URLs."""
-    return _contains_secret_query(url)
 
 
 # ---------------------------------------------------------------------------
@@ -471,14 +334,12 @@ def _host(value: Any) -> str:
 
 def _query_pairs(query: str) -> list[tuple[str, str]] | None:
     """(normalised key, value) pairs, or None when any component fails to decode stably."""
-    from acquisition import _normalized_query_key, _normalized_query_pairs
-
-    pairs, stable = _normalized_query_pairs(query)
+    pairs, stable = normalized_query_pairs(query)
     if not stable:
         return None
     normalized: list[tuple[str, str]] = []
     for key, value in pairs:
-        compact, key_stable = _normalized_query_key(key)
+        compact, key_stable = normalized_query_key(key)
         if not key_stable:
             return None
         normalized.append((compact, value))
@@ -509,9 +370,7 @@ def _single(values: dict[str, list[str]], key: str) -> str | None:
 
 def _nested_url(value: str) -> tuple[str | None, bool]:
     """The URL encoded inside a query value (however many times), and whether decoding was stable."""
-    from acquisition import _decode_nested_url
-
-    return _decode_nested_url(value)
+    return decode_nested_url(value)
 
 
 def _path_segments(parsed: Any) -> list[str]:
@@ -532,7 +391,7 @@ def _is_safe_redirect_target(target: str, *, host: str) -> bool:
         return False
     if _host(parsed.hostname) == _host(host) and _path_segments(parsed)[:1] == ["redirector"]:
         return False
-    return bool(_is_syntactically_public_https_url(target) and not _contains_secret_query(target) and _is_resolved_public_https_url(target))
+    return bool(net.is_syntactically_public_https_url(target, require_default_port=True) and not contains_secret_query(target) and _is_resolved_public_https_url(target))
 
 
 def is_openathens_redirector_url(url: str, *, tenant: str, host: str = OPENATHENS_REDIRECTOR_HOST) -> bool:
@@ -568,7 +427,7 @@ def openathens_entry_urls(doi: Any, *, tenant: str, host: str = OPENATHENS_REDIR
     Accepts an already-normalised DOI or any form a citation carries (``doi:`` prefix, doi.org URL);
     anything that does not normalise cleanly yields None.
     """
-    normalized = _normalized_citation_doi(doi)
+    normalized = net.normalize_doi(doi, strict=True, reject_double_encoded=True)
     if normalized is None:
         return None
     recorded_url = f"https://doi.org/{normalized}"
@@ -681,7 +540,7 @@ def _is_safe_entry_url(url: str) -> bool:
         parsed = urlparse(url)
     except (TypeError, ValueError):
         return False
-    return bool(_is_default_https_origin(parsed) and not _contains_secret_query(url) and _is_resolved_public_https_url(url))
+    return bool(_is_default_https_origin(parsed) and not contains_secret_query(url) and _is_resolved_public_https_url(url))
 
 
 def is_authenticated_landing_url(url: str) -> bool:
@@ -724,7 +583,7 @@ def authenticated_entry_urls(*, doi: str | None = None, isbn: str | None = None,
     def clean(value: Any) -> str | None:
         return str(value or "").strip() or None
 
-    entry = current_adapter().entry_urls(doi=_normalized_citation_doi(doi), isbn=clean(isbn), title=clean(title))
+    entry = current_adapter().entry_urls(doi=net.normalize_doi(doi, strict=True, reject_double_encoded=True), isbn=clean(isbn), title=clean(title))
     if not isinstance(entry, dict):
         return None
     runtime_url, recorded_url = entry.get("runtime_url"), entry.get("recorded_url")
@@ -742,7 +601,7 @@ def authenticated_entry_urls(*, doi: str | None = None, isbn: str | None = None,
 
 def _authenticated_provider_page_identity(url: str) -> tuple[str, str] | None:
     """Return a registry-backed provider and exact article identity."""
-    if not _is_resolved_public_https_url(url) or _contains_secret_query(url):
+    if not _is_resolved_public_https_url(url) or contains_secret_query(url):
         return None
     return publisher_discovery.provider_page_identity(url)
 
@@ -754,7 +613,7 @@ def is_supported_authenticated_provider_page_url(url: str) -> bool:
 
 def _authenticated_provider_pdf_identity(url: str) -> tuple[str, str] | None:
     """Return a registry-backed provider and exact PDF identity."""
-    if _contains_secret_query(url):
+    if contains_secret_query(url):
         return None
     return publisher_discovery.provider_pdf_identity(url)
 
@@ -785,13 +644,13 @@ def is_supported_authenticated_provider_pdf(
     page_identity = _authenticated_provider_page_identity(control.page_url)
     if not page_identity or page_identity != pdf_identity:
         return False
-    declared_doi = _normalized_citation_doi(control.citation_doi)
+    declared_doi = net.normalize_doi(control.citation_doi, strict=True, reject_double_encoded=True)
     if declared_doi is None:
         return False
     if pdf_identity[0] in {"tandfonline", "wiley"} and declared_doi != pdf_identity[1]:
         return False
     if citation is not None:
-        expected_doi = _normalized_citation_doi(citation.get("doi"))
+        expected_doi = net.normalize_doi(citation.get("doi"), strict=True, reject_double_encoded=True)
         if expected_doi is None or expected_doi != declared_doi:
             return False
     return True

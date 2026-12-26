@@ -286,7 +286,7 @@ class ProjectTests(unittest.TestCase):
         self.assertNotEqual(a,b)
 
     def test_credentials_are_shared_and_not_read_for_doctor(self):
-        fake=mock.Mock();fake.load_codex_env_value.return_value='pass://test';fake.read_pass_secret.return_value='secret'
+        fake=mock.Mock();fake.read_env_value.return_value='pass://test';fake.read_pass_secret.return_value='secret'
         with mock.patch.object(credentials,'runtime',return_value=fake):
             credentials.provider_key('openalex')
             acq._provider_api_key(uri_env_var='OPENALEX_API_KEY_PASS_URI',reason='resolve')

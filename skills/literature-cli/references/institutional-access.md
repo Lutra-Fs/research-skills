@@ -111,7 +111,7 @@ Validate with `doctor` (expect `institutional_adapter.valid: true`) before any r
 
 - An adapter whose `doctor` status is `configured: true, valid: true`.
 - A project record whose latest attempt is `institutional_required`, `authentication_required`, or `browser_required` with DOI/ISBN/title and any surfaced `landing_url` / `candidate_urls` (such as an Alma `uresolver` link).
-- A signed-in browser profile (for example, an Ego browser profile prepared by the adapter's `login_skill` and driven through a borrowed browser session). Once signed in, the profile persists the institution's SSO, OpenAthens, and Microsoft Entra cookies.
+- A signed-in browser profile prepared by the adapter's `login_skill` (or by the user signing in manually) and driven through a borrowed browser session. Once signed in, the profile persists the institution's SSO, OpenAthens, and Microsoft Entra cookies.
 
 ## Authentication preflight
 
@@ -143,14 +143,14 @@ Use when `acquire` surfaced an Alma `uresolver` landing or `institutional.is_aut
 1. Open the resolver entry (or OpenURL built from DOI/ISBN) and verify `institutional.is_authenticated_landing_url(url)`.
 2. Read the full-text availability provider links on the resolver page.
 3. Follow one provider link for this citation; if it opens a new tab/popup, bind the browser session to that tab.
-4. Verify the destination via `institutional.is_authenticated_provider_service_url(url, source_url=...)` (Alma service URLs) or `institutional.is_supported_authenticated_provider_page_url(url)` (publisher pages).
+4. Verify the destination: an Alma full-text service handoff via `institutional.is_authenticated_provider_service_url(url, source_url=...)`; for a publisher page, continue to step 5, where `is_supported_authenticated_provider_pdf` accepts a control only when its `page_url` is a proven provider landing route (Informit, Taylor & Francis Online, Wiley Online Library, ScienceDirect) carrying the same identity as the PDF.
 5. Locate the explicit PDF control (`Download PDF` / `View PDF`), build a `LandingDownloadControl`, and verify `institutional.is_supported_authenticated_provider_pdf(control, citation=...)`.
    - *Taylor & Francis:* `/doi/epdf/` serves an HTML viewer; use the provider-validated `/doi/pdf/<DOI>?download=true` control.
 6. Extract PDF bytes (below) and register via `attach --trusted-source <STABLE_URL> --reason "<EVIDENCE>"`.
 
 #### Extracting PDF bytes from the browser
 
-1. **In-page fetch (primary path on Ego):** Inside the authenticated page context, call `fetch(pdfUrl, {credentials: 'include'})`. Range-probe first (the first four bytes must be `25 50 44 46`, `%PDF`), read the response into an `ArrayBuffer`, encode the body to base64 in 32,768-byte subchunks, transfer it out of the page in ~400,000-char slices, decode locally, and verify exact byte length. When the browser `eval` bridge lacks top-level `await`, kick off the async fetch into `window.__result` (storing status, byte length, and base64 payload) and poll until complete.
+1. **In-page fetch (primary path whenever the browser bridge can run page-context JavaScript):** Inside the authenticated page context, call `fetch(pdfUrl, {credentials: 'include'})`. Range-probe first (the first four bytes must be `25 50 44 46`, `%PDF`), read the response into an `ArrayBuffer`, encode the body to base64 in 32,768-byte subchunks, transfer it out of the page in ~400,000-char slices, decode locally, and verify exact byte length. When the browser `eval` bridge lacks top-level `await`, kick off the async fetch into `window.__result` (storing status, byte length, and base64 payload) and poll until complete.
 2. **Native download (alternative backends):** If using a browser backend with a download-wait verb, trigger the PDF URL, wait for the saved file, and pass it to `attach`.
 
 ### Path B — Redirector entry (DOI → publisher)
@@ -199,7 +199,7 @@ Pass bounded page evidence (`page_url`, `metadata_dois`, `citation_pdf_urls`, `a
 5. Download into `<PROJECT>/papers/` and verify the file is a readable PDF for the intended source.
 6. Register via `attach <ID> --file <PDF> --trusted-source <STABLE_HTTPS_URL> --reason "<EVIDENCE>" --project "<PROJECT>"`. Pass the stable publisher or resolver URL (you MUST NOT record ephemeral authenticated or signed URLs, to prevent credential leaks).
 
-When available and authorized, `/usr/local/bin/opencli read` can supplement browser-assisted retrieval as an external tool outside the bundled CLI.
+When available and authorized, `opencli read` can supplement browser-assisted retrieval as an external tool outside the bundled CLI.
 
 ## Outcomes
 
@@ -220,7 +220,7 @@ If none of Paths A–D applies or a publisher platform (such as ScienceDirect) b
 Register verified institutional files with:
 
 ```bash
-python3 "<SKILL_ROOT>/scripts/literature/cli.py" attach <ID> --file <PDF> \
+lit attach <ID> --file <PDF> \
   --trusted-source <STABLE_HTTPS_URL> \
   --reason "Verified entitled title, edition, and requested chapter/span" \
   --project <DIR>

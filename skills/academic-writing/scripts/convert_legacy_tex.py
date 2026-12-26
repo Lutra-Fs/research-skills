@@ -16,6 +16,7 @@ Usage:
     # If no output specified, writes to input.clean.txt
 """
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -42,7 +43,13 @@ def strip_comments(text: str) -> str:
 
 
 def convert(tex_path: str, out_path: str = None) -> tuple[str, int]:
-    tex = Path(tex_path).read_text()
+    try:
+        tex = Path(tex_path).read_text(encoding="utf-8")
+    except OSError as exc:
+        sys.exit(f"cannot read {tex_path}: {exc.strerror or exc}")
+    except UnicodeDecodeError as exc:
+        sys.exit(f"{tex_path} is not valid UTF-8 (byte {exc.start}: {exc.reason}); "
+                 "re-encode it first, e.g. iconv -f latin1 -t utf-8")
     if out_path is None:
         out_path = str(Path(tex_path).with_suffix(".clean.txt"))
 
@@ -196,17 +203,25 @@ def convert(tex_path: str, out_path: str = None) -> tuple[str, int]:
 
     body = body.replace(literal_amp, "&")
     body = LOSSY_NOTICE + "\n\n" + body
-    Path(out_path).write_text(body)
+    try:
+        Path(out_path).write_text(body, encoding="utf-8")
+    except OSError as exc:
+        sys.exit(f"cannot write {out_path}: {exc.strerror or exc}")
     return body, backslash_count
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: python3 convert_legacy_tex.py input.tex [output.txt]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        prog="convert_legacy_tex.py",
+        description="Convert a LaTeX document to clean plain text (lossy source fallback; "
+                     "only use when no compiled PDF can be produced).",
+    )
+    parser.add_argument("tex", help="LaTeX source file")
+    parser.add_argument("output", nargs="?", help="output .txt (default: <tex-stem>.clean.txt)")
+    args = parser.parse_args()
 
-    tex_path = sys.argv[1]
-    out_path = sys.argv[2] if len(sys.argv) > 2 else None
+    tex_path = args.tex
+    out_path = args.output
 
     body, bs_count = convert(tex_path, out_path)
 
@@ -222,7 +237,8 @@ def main():
         print(f"   ⚠️  {bs_count} backslash(es) remaining — may need manual check")
     else:
         print("   No remaining backslashes; this does not establish faithful extraction.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

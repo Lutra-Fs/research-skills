@@ -287,7 +287,7 @@ class AcquisitionTests(unittest.TestCase):
             acquire, "_semantic_scholar", return_value=([], {"source": "semantic_scholar", "status": "ok"})
         ), mock.patch.object(acquire, "_crossref", return_value=([], {"source": "crossref", "status": "ok"})), mock.patch.object(
             acquire, "_eric", return_value=([], {"source": "eric", "status": "ok"})
-        ), mock.patch.object(acquire, "_download_to_temp") as download:
+        ), mock.patch.object(acquire, "download_to_temp") as download:
             result = acquire.resolve_citation(citation)
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["source"], "provided_landing")
@@ -298,7 +298,7 @@ class AcquisitionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(acquire, "_is_safe_public_https_url", return_value=True), mock.patch.object(
             acquire.requests, "get", return_value=FakeResponse(b"<html>not a PDF</html>", content_type="application/pdf")
         ):
-            path, attempt = acquire._download_to_temp("https://example.test/paper.pdf", Path(directory), 1)
+            path, attempt = acquire.download_to_temp("https://example.test/paper.pdf", Path(directory), 1)
         self.assertIsNone(path)
         self.assertIn("not a PDF", attempt["error"])
 
@@ -320,13 +320,13 @@ class AcquisitionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(acquire, "_is_safe_public_https_url", return_value=True), mock.patch.object(
             acquire.requests, "get", return_value=response
         ):
-            path, attempt = acquire._download_to_temp("https://example.test/paper.pdf", Path(directory), 1)
+            path, attempt = acquire.download_to_temp("https://example.test/paper.pdf", Path(directory), 1)
         self.assertIsNone(path)
         self.assertEqual(attempt["error"], "authentication required")
 
     def test_private_target_is_rejected_before_network(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(acquire.requests, "get") as get:
-            path, attempt = acquire._download_to_temp("https://localhost/private.pdf", Path(directory), 1)
+            path, attempt = acquire.download_to_temp("https://localhost/private.pdf", Path(directory), 1)
         self.assertIsNone(path)
         self.assertIn("unsafe", attempt["error"])
         get.assert_not_called()
@@ -516,7 +516,7 @@ class AcquisitionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(
             acquire, "_is_safe_public_https_url", return_value=True
         ), mock.patch.object(acquire.requests, "get", return_value=response):
-            path, attempt = acquire._download_to_temp(
+            path, attempt = acquire.download_to_temp(
                 "https://example.test/paper.pdf",
                 Path(directory),
                 1,
@@ -544,7 +544,7 @@ class AcquisitionTests(unittest.TestCase):
             "_is_safe_public_https_url",
             return_value=True,
         ), mock.patch.object(acquire.requests, "get", side_effect=failure):
-            _, download_attempt = acquire._download_to_temp(
+            _, download_attempt = acquire.download_to_temp(
                 "https://example.org/paper.pdf?api_key=RELATIVE_SECRET",
                 Path(directory),
                 timeout=1,

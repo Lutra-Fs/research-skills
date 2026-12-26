@@ -4,24 +4,25 @@ Resolve selected citations to lawful full-text files and record verifiable prove
 
 ## Runtime and optional keys
 
-Codebase: `<SKILL_ROOT>/scripts/literature/`. Check dependencies with:
+Codebase: `<SKILL_ROOT>/scripts/literature/`. The script declares its own PEP 723 dependencies, so run it through uv (or with `python3` inside an activated virtual environment that has `scripts/literature/requirements.txt` installed). Check dependencies with:
 
 ```bash
-python3 "<SKILL_ROOT>/scripts/literature/cli.py" doctor
+lit() { uv run "<SKILL_ROOT>/scripts/literature/cli.py" "$@"; }
+lit doctor
 ```
 
-Local operations require no credentials (`doctor` reads no secrets). To inject optional provider keys, wrap invocations with `pass-cli run` using a locator-only dotenv file (`pass://` URIs) and a concrete `PROTON_PASS_AGENT_REASON`. Anonymous public providers run without keys; Trove requires its key.
+Local operations require no credentials (`doctor` reads no secrets). Optional provider keys are read lazily from the environment variables `OPENALEX_API_KEY_PASS_URI`, `SEMANTIC_SCHOLAR_API_KEY_PASS_URI` and `TROVE_API_KEY_PASS_URI` ([`providers.md`](providers.md)); inject them through whatever secret-manager wrapper launches the CLI, because the CLI itself never contacts a secret store. A value that is still an unresolved secret URI (such as a `pass://` locator) is reported as `credential_not_injected` — the warning names the problem, never the value — and the request continues anonymously. Anonymous public providers run without keys; Trove requires its key.
 
 ## Core commands
 
 ```bash
-cli.py import --input reading-list.ris --project "<PROJECT>"
-cli.py show --project "<PROJECT>"
-cli.py resolve <RECORD_ID> --project "<PROJECT>"
-cli.py acquire <RECORD_ID>|--selected|--all --project "<PROJECT>"
-cli.py access <RECORD_ID> --project "<PROJECT>"
-cli.py attach <RECORD_ID> --file paper.pdf --project "<PROJECT>"
-cli.py history <RECORD_ID> --project "<PROJECT>"
+lit import --input reading-list.ris --project "<PROJECT>"
+lit show --project "<PROJECT>"
+lit resolve <RECORD_ID> --project "<PROJECT>"
+lit acquire <RECORD_ID>|--selected|--all --project "<PROJECT>"
+lit access <RECORD_ID> --project "<PROJECT>"
+lit attach <RECORD_ID> --file paper.pdf --project "<PROJECT>"
+lit history <RECORD_ID> --project "<PROJECT>"
 ```
 
 ## State and validation behavior
@@ -34,7 +35,7 @@ cli.py history <RECORD_ID> --project "<PROJECT>"
 - **Trusted-source attachment:** For an entitled institutional file whose title, edition, and chapter span the agent verified, run:
 
   ```bash
-  cli.py attach <ID> --file <PDF> --trusted-source <STABLE_HTTPS_URL> --reason "<EVIDENCE>" --project "<PROJECT>"
+  lit attach <ID> --file <PDF> --trusted-source <STABLE_HTTPS_URL> --reason "<EVIDENCE>" --project "<PROJECT>"
   ```
 
   This records `accepted_by=trusted_source` and `identity_status=not_checked` (caller attestation; structural and chapter-span checks still run). Preserve the exact requested printed-page range for chapters.

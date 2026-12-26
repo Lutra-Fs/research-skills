@@ -1,18 +1,13 @@
-#!/usr/bin/env python3
-import sys
-import json
-import requests
-import argparse
-import importlib.util
+"""Scholarly provider search: OpenAlex, Semantic Scholar, Crossref, PubMed, ERIC and Trove."""
 import os
 import re
-import shutil
-import subprocess
-import tempfile
-import time
+import sys
 import xml.etree.ElementTree as ET
-from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlparse
+
+import requests
+from urllib.parse import urlparse
+
+import credentials
 
 S2_BASE_URL = "https://api.semanticscholar.org/graph/v1"
 OA_BASE_URL = "https://api.openalex.org"
@@ -20,21 +15,12 @@ CR_BASE_URL = "https://api.crossref.org/works"
 PM_BASE_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 ERIC_BASE_URL = "https://api.ies.ed.gov/eric"
 TROVE_BASE_URL = "https://api.trove.nla.gov.au/v3"
-# Timeout for all requests (seconds)
+# Timeout for all provider requests (seconds); request_s2 accepts a per-call override.
 REQUEST_TIMEOUT = 30
-VALID_SOURCES = {"s2", "oa", "cr", "pm", "eric", "trove"}
-
-import credentials
 _PROVIDER_WARNING_CACHE = set()
-USER_EMAIL = os.getenv("USER_EMAIL", os.getenv("CLAWDBOT_EMAIL", "anonymous@example.org"))
-
-
-
-
-
-
-
-
+# Polite-pool contact address: the first non-empty of LITERATURE_CONTACT_EMAIL and USER_EMAIL, else anonymous.
+USER_EMAIL = next((value.strip() for value in (os.getenv("LITERATURE_CONTACT_EMAIL"), os.getenv("USER_EMAIL")) if value and value.strip()), "anonymous@example.org")
+USER_AGENT = f"literature-cli/1.0 (mailto:{USER_EMAIL})"
 
 
 def _warn_anonymous_provider(provider, status):
@@ -42,13 +28,9 @@ def _warn_anonymous_provider(provider, status):
         return
     _PROVIDER_WARNING_CACHE.add(provider)
     label = credentials.CONFIG[provider]["label"]
-    state = (
-        "is not configured"
-        if status == "credential_not_configured"
-        else "is unavailable"
-    )
+    # credentials.status_hint explains a status without ever naming the value or the variable.
     print(
-        f"warning: {label} API credential {state}; continuing anonymously",
+        f"warning: {label} API credential {credentials.status_hint(status)}; continuing anonymously",
         file=sys.stderr,
     )
 
@@ -72,14 +54,14 @@ def get_oa_params(params):
     return params
 
 
-def _request_s2(url, params):
-    """Issue one S2 request, retrying anonymously only for a rejected key."""
+def request_s2(url, params, *, timeout=REQUEST_TIMEOUT):
+    """Issue one Semantic Scholar request, retrying anonymously only for a rejected key."""
     headers = get_s2_headers()
     response = requests.get(
         url,
         params=params,
         headers=headers,
-        timeout=REQUEST_TIMEOUT,
+        timeout=timeout,
         allow_redirects=False,
     )
     if headers.get("x-api-key") and response.status_code in {401, 403}:
@@ -88,7 +70,7 @@ def _request_s2(url, params):
             url,
             params=params,
             headers={},
-            timeout=REQUEST_TIMEOUT,
+            timeout=timeout,
             allow_redirects=False,
         )
     return response
@@ -119,7 +101,7 @@ def _request_oa(url, params):
 
 
 def get_headers():
-    return {"User-Agent": f"Clawdbot/1.0 (mailto:{USER_EMAIL})"}
+    return {"User-Agent": USER_AGENT}
 
 
 def _absolute_https_url(value):
@@ -174,7 +156,7 @@ def search_s2(query, limit=10):
     url = f"{S2_BASE_URL}/paper/search"
     params = {"query": query, "limit": limit, "fields": fields}
     try:
-        response = _request_s2(url, params)
+        response = request_s2(url, params)
         if response.status_code != 200:
             return {"error": f"HTTP {response.status_code}", "data": []}
         data = response.json()
@@ -476,7 +458,8 @@ def search_eric(query, limit=10):
             
             eric_url = f"https://eric.ed.gov/?id={eric_id}" if eric_id else None
             fulltext_auth = str(doc.get("e_fulltextauth", "")).strip().lower() in {"1", "true", "t", "yes"}
-            pdf_url = f"https://files.eric.ed.gov/fulltext/{eric_id}.pdf" if fulltext_auth and eric_id and eric_id.startswith("ED") else None
+            # Same rule as acquisition._eric: ERIC serves full text for both ED documents and EJ journal articles.
+            pdf_url = f"https://files.eric.ed.gov/fulltext/{eric_id}.pdf" if fulltext_auth and str(eric_id).startswith(("ED", "EJ")) else None
             landing_page_url = eric_url or doc.get("url")
             results.append({
                 "id": eric_id,
@@ -564,7 +547,6 @@ def search_trove(query, limit=10):
                 snippets = item.get("snippet", [])
                 abstract = " ".join(snippets) if snippets else ""
                 # Strip HTML bold tags
-                import re
                 abstract = re.sub(r"</?b>", "", abstract)
                 
                 trove_url = _absolute_https_url(item.get("troveUrl"))

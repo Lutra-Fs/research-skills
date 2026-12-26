@@ -18,8 +18,10 @@ Everything is implemented with the Python 3 standard library only; run it
 directly with ``python3 zotero.py <command> [...]``.
 
 Exit codes: ``0`` success, ``1`` business/HTTP failure or an unverified
-partial write, ``2`` usage error. With ``--json``, failures are JSON on
-stderr; successful command payloads retain their existing shapes.
+partial write, ``2`` usage error. With ``--json``, failures are one JSON
+object on stderr and stdout holds only the command's payload; the prose
+lines the command printed first (planned changes, ``[warning]`` notes) are
+kept above that JSON line so nothing is silently dropped.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -59,6 +62,9 @@ DIAGNOSTIC_TIMEOUT = 2.0     # status probes
 POLL_TIMEOUT = 1.0           # single restart-polling request
 POLL_ATTEMPTS = 30           # restart polling tries ...
 POLL_INTERVAL = 0.5          # ... spaced this far apart
+QUIT_TIMEOUT = 5.0           # osascript / taskkill / pkill grace period
+API_DOWN_TIMEOUT = 8.0       # wait for Zotero to disappear after a quit
+SHUTDOWN_GRACE = 2.0         # settle time when no process probe exists
 
 ERROR_SNIPPET_CHARS = 300    # response-body excerpt used in error messages
 PROBE_SNIPPET_CHARS = 160    # response excerpt used in `probe` summaries
@@ -92,10 +98,22 @@ CONNECTION_HINT = (
 USER_ITEMS = "/api/users/0/items"
 USER_ITEMS_TOP = "/api/users/0/items/top"
 USER_COLLECTIONS = "/api/users/0/collections"
+USER_TAGS = "/api/users/0/tags"
+USER_GROUPS = "/api/users/0/groups"
 USER_SEARCHES = "/api/users/0/searches"
 
 ITEM_KEY_CHUNK = 50           # keys per itemKey= request (API batch cap)
 ANNOTATION_ITEM_TYPE = "annotation"
+
+# Process names Zotero runs under. The macOS bundle executable is lowercase
+# `zotero` while the app is spelled `Zotero`, and `pgrep -x` is a
+# case-sensitive regex, so one pattern covers both spellings. Linux builds
+# ship as `zotero` or `zotero-bin`. Only exact names are ever matched: a
+# full-command-line pattern kill would also hit this very script
+# (`python3 .../zotero.py enable --restart`) and kill it mid-command.
+ZOTERO_MACOS_PATTERN = "[Zz]otero"
+ZOTERO_LINUX_NAMES = ("zotero", "zotero-bin")
+ZOTERO_WINDOWS_IMAGE = "zotero.exe"
 
 # Better BibTeX (plugin). BBT 9 serves everything on the main Zotero port;
 # the old standalone port 23319 is gone (connection refused on Zotero 10).
@@ -114,12 +132,12 @@ PROBE_ENDPOINTS = (
     ("item-types", "/api/itemTypes"),
     ("item-fields", "/api/itemFields"),
     ("creator-fields", "/api/creatorFields"),
-    ("collections", "/api/users/0/collections"),
-    ("collections-top", "/api/users/0/collections/top"),
-    ("items-top", "/api/users/0/items/top"),
-    ("tags", "/api/users/0/tags"),
-    ("searches", "/api/users/0/searches"),
-    ("groups", "/api/users/0/groups"),
+    ("collections", USER_COLLECTIONS),
+    ("collections-top", USER_COLLECTIONS + "/top"),
+    ("items-top", USER_ITEMS_TOP),
+    ("tags", USER_TAGS),
+    ("searches", USER_SEARCHES),
+    ("groups", USER_GROUPS),
     ("fulltext", "/api/users/0/fulltext?since=0"),
     ("connector-ping", "/connector/ping"),
     ("better-bibtex-cayw", BBT_CAYW_PROBE_PATH),
@@ -138,6 +156,78 @@ def emit_json(payload) -> None:
 def expand_path(user_path: str) -> Path:
     """Expand ``~`` and resolve *user_path* to an absolute Path."""
     return Path(os.path.abspath(os.path.expanduser(user_path)))
+
+
+# ---------------------------------------------------------------------------
+# Filesystem helpers (atomic writes, line endings)
+# ---------------------------------------------------------------------------
+
+def _current_umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+def _replace_atomically(path: Path, text: str, *, mode: int = None) -> None:
+    """Overwrite *path* with UTF-8 *text* so readers never see a partial file.
+
+    The text lands in a uniquely named temporary file in the same directory
+    (``tempfile.mkstemp``, created 0600) and is moved into place with
+    ``os.replace``; any failure removes the temporary file and leaves the
+    original untouched. *mode* sets the final permission bits — by default an
+    existing file keeps its mode and a new file gets the umask-derived default.
+    """
+    directory = path.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    handle_fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
+                                           dir=directory)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(handle_fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is None:
+            try:
+                mode = path.stat().st_mode & 0o777
+            except OSError:
+                mode = 0o666 & ~_current_umask()
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def write_text_file(path: Path, text: str) -> None:
+    """Create parent directories and overwrite *path* with UTF-8 *text*."""
+    _replace_atomically(path, text)
+
+
+def read_text_or_exit(path: Path, what: str) -> str:
+    """UTF-8 text of *path*; a clean exit naming *what* when it is unreadable."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise SystemExit("Could not read %s from %s: %s" % (what, path, exc))
+
+
+def read_text_preserving_newlines(path: Path) -> str:
+    """File text with CRLF/LF line endings kept exactly as stored."""
+    with open(path, encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def newline_of(text: str) -> str:
+    """The line ending *text* already uses (CRLF when present, else LF)."""
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def with_newlines(text: str, newline: str) -> str:
+    """Normalize every line ending in *text* to *newline*."""
+    normalized = text.replace("\r\n", "\n")
+    return normalized if newline == "\n" else normalized.replace("\n", newline)
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +479,10 @@ def write_local_api_pref(prefs_path: Path, enabled: bool) -> Path:
     """Set the local-API preference in prefs.js and return the backup path.
 
     prefs.js is copied to a timestamped sibling before any modification, and
-    the new content is moved into place atomically.
+    the new content is moved into place atomically (see
+    :func:`_replace_atomically`). Callers that also restart Zotero must quit
+    it first: a running Zotero flushes prefs.js as it shuts down and would
+    overwrite the edit.
     """
     backup = _unique_backup_path(prefs_path)
     shutil.copy2(prefs_path, backup)
@@ -403,23 +496,37 @@ def write_local_api_pref(prefs_path: Path, enabled: bool) -> Path:
             text += "\n"
         new_text = text + line + "\n"
 
-    tmp = prefs_path.with_name(prefs_path.name + ".tmp")
-    tmp.write_text(new_text, encoding="utf-8")
-    os.replace(tmp, prefs_path)
+    _replace_atomically(prefs_path, new_text)
     return backup
 
 
 # ---------------------------------------------------------------------------
-# Process control (restart)
+# Process control (quit / relaunch)
 # ---------------------------------------------------------------------------
 
-def _run_capture(command, timeout: float) -> bool:
-    """Run *command* to completion; True when it executed at all."""
+def _capture(command, timeout: float):
+    """Run *command* to completion; ``(returncode, stdout)`` or None.
+
+    None means the command could not be run at all (missing binary,
+    timeout); its output is never shown to the user.
+    """
     try:
-        subprocess.run(command, timeout=timeout, check=False, capture_output=True)
-        return True
+        proc = subprocess.run(command, timeout=timeout, check=False,
+                              capture_output=True)
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+    return proc.returncode, proc.stdout or b""
+
+
+def _run_capture(command, timeout: float) -> bool:
+    """True only when *command* ran *and* exited with status 0.
+
+    Merely executing is not success: ``pkill``/``taskkill`` exit non-zero
+    when no process matched, and ``osascript`` fails on a denied
+    Automation permission — both must read as "quit did not happen".
+    """
+    outcome = _capture(command, timeout)
+    return outcome is not None and outcome[0] == 0
 
 
 def _spawn_detached(command) -> bool:
@@ -439,6 +546,112 @@ def _spawn_detached(command) -> bool:
         return False
 
 
+def _is_zotero_running_macos():
+    """True/False when a process named exactly ``Zotero`` is (not) running.
+
+    ``pgrep -x`` takes a case-sensitive regex, so one call covers both the
+    ``Zotero`` display spelling and the bundle's lowercase ``zotero``
+    executable. None when the check itself could not run. This exists so a
+    quit is never sent to a Zotero that is not running: AppleScript's
+    ``tell application "Zotero" to quit`` would *launch* it first.
+    """
+    outcome = _capture(["pgrep", "-x", ZOTERO_MACOS_PATTERN], DIAGNOSTIC_TIMEOUT)
+    return None if outcome is None else outcome[0] == 0
+
+
+def _zotero_running():
+    """True/False when Zotero is (not) running; None when it cannot be told."""
+    system = platform.system()
+    if system == "Darwin":
+        return _is_zotero_running_macos()
+    if system == "Windows":
+        outcome = _capture(["tasklist", "/FI", "IMAGENAME eq " + ZOTERO_WINDOWS_IMAGE,
+                            "/NH"], DIAGNOSTIC_TIMEOUT)
+        if outcome is None:
+            return None
+        # tasklist exits 0 even when nothing matched; the image name itself
+        # is the (locale-independent) signal.
+        return ZOTERO_WINDOWS_IMAGE.encode() in outcome[1]
+    for name in ZOTERO_LINUX_NAMES:
+        outcome = _capture(["pgrep", "-x", name], DIAGNOSTIC_TIMEOUT)
+        if outcome is None:
+            return None
+        if outcome[0] == 0:
+            return True
+    return False
+
+
+def _quit_zotero() -> bool:
+    """Ask Zotero to quit; True when it was asked (or was not running).
+
+    False means a running Zotero could not be told to quit. On macOS the
+    AppleScript quit is skipped entirely when no Zotero process exists, so
+    the command never launches Zotero as a side effect. Linux/BSD matches
+    exact process names only (``pkill -x``) — a full-command-line pattern
+    would also match this very script (``python3 .../zotero.py enable
+    --restart``) and kill it mid-command.
+    """
+    if _zotero_running() is False:
+        return True  # nothing to quit
+    system = platform.system()
+    if system == "Darwin":
+        return _run_capture(
+            ["osascript", "-e", 'tell application "Zotero" to quit'], QUIT_TIMEOUT)
+    if system == "Windows":
+        outcome = _capture(["taskkill", "/IM", ZOTERO_WINDOWS_IMAGE, "/F"],
+                           QUIT_TIMEOUT)
+        # 128 = "process not found": already gone, which is not a failure.
+        return outcome is not None and outcome[0] in (0, 128)
+    for name in ZOTERO_LINUX_NAMES:
+        outcome = _capture(["pkill", "-x", name], QUIT_TIMEOUT)
+        if outcome is None:
+            return False
+        if outcome[0] == 0:
+            return True   # signalled a live Zotero
+        if outcome[0] != 1:
+            return False  # 2 = usage error, 3 = fatal error
+    return True  # exit 1 from both: no Zotero process to quit
+
+
+def _wait_until_api_down(timeout: float = API_DOWN_TIMEOUT) -> bool:
+    """Wait for Zotero to shut down after a quit; True when it was observed.
+
+    Shutdown counts when ``GET /api/`` stops answering 2xx *and*, wherever a
+    process probe exists, no Zotero process is left. With the local API
+    pref already off the endpoint never answers, so the process probe is
+    what carries the signal there. Without any probe (exotic platforms) a
+    short grace period of the API staying down has to do.
+    """
+    deadline = time.monotonic() + timeout
+    grace = time.monotonic() + SHUTDOWN_GRACE
+    while True:
+        running = _zotero_running()
+        api_down = not api_get("/api/", timeout=POLL_TIMEOUT).ok
+        if api_down and (running is False
+                         or (running is None and time.monotonic() >= grace)):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL_INTERVAL)
+
+
+def _launch_zotero() -> bool:
+    """Spawn Zotero detached; True when the spawn itself ran.
+
+    True is not proof that Zotero came up — pair it with
+    :func:`wait_until_api_ready` when the API matters.
+    """
+    system = platform.system()
+    if system == "Darwin":
+        return _spawn_detached(["open", "-a", "Zotero"])
+    if system == "Windows":
+        return _spawn_detached([ZOTERO_WINDOWS_IMAGE])
+    for name in ZOTERO_LINUX_NAMES:
+        if _spawn_detached([name]):
+            return True
+    return False
+
+
 def wait_until_api_ready() -> bool:
     """Poll ``GET /api/`` until it answers 2xx or the budget runs out."""
     for _ in range(POLL_ATTEMPTS):
@@ -448,30 +661,30 @@ def wait_until_api_ready() -> bool:
     return False
 
 
-def restart_zotero(wait_for_api: bool) -> bool:
-    """Quit and relaunch Zotero; True when the launch steps executed.
+def restart_zotero(wait_for_api: bool) -> dict:
+    """Quit Zotero, wait for the shutdown, relaunch it, and (with
+    *wait_for_api*) wait for the local API.
 
-    Platform recipes: macOS uses AppleScript + ``open``; Windows uses
-    ``taskkill`` + a detached ``zotero.exe``; Linux uses ``pkill`` + a
-    detached ``zotero``. A failing quit (e.g. Zotero was not running) does
-    not abort the relaunch; only a failure to execute the steps reports False.
+    Returns ``{"restarted", "quit", "shutdown", "launched", "api_ready"}``.
+    ``restarted`` is True only when the quit was issued (or Zotero was not
+    running), the shutdown was observed, the launch ran, and — when asked
+    for — :func:`wait_until_api_ready` returned True; that result is never
+    discarded. ``api_ready`` is None when no API wait was requested, False
+    when it was requested and not achieved.
+
+    Platform recipes: macOS uses ``pgrep`` + AppleScript + ``open``; Windows
+    uses ``tasklist``/``taskkill`` + a detached ``zotero.exe``; Linux uses
+    exact-name ``pkill`` + a detached ``zotero``.
     """
-    system = platform.system()
-    if system == "Darwin":
-        quit_ok = _run_capture(
-            ["osascript", "-e", 'tell application "Zotero" to quit'], 5.0)
-        launch = lambda: _spawn_detached(["open", "-a", "Zotero"])
-    elif system == "Windows":
-        quit_ok = _run_capture(["taskkill", "/IM", "zotero.exe", "/F"], 5.0)
-        launch = lambda: _spawn_detached(["zotero.exe"])
-    else:
-        quit_ok = _run_capture(["pkill", "-f", "zotero"], 5.0)
-        launch = lambda: _spawn_detached(["zotero"])
-    time.sleep(1.0)
-    started = launch()
-    if quit_ok and started and wait_for_api:
-        wait_until_api_ready()
-    return quit_ok and started
+    quit_ok = _quit_zotero()
+    shutdown = _wait_until_api_down()
+    launched = _launch_zotero()
+    api_ready = None
+    if wait_for_api:
+        api_ready = wait_until_api_ready() if launched else False
+    restarted = bool(quit_ok and shutdown and launched and api_ready is not False)
+    return {"restarted": restarted, "quit": quit_ok, "shutdown": shutdown,
+            "launched": launched, "api_ready": api_ready}
 
 
 # ---------------------------------------------------------------------------
@@ -492,18 +705,21 @@ def _mask_key(key: str) -> str:
 
 
 def save_auth_credentials(creds: dict) -> Path:
-    """Persist *creds* atomically with 0600 file / 0700 directory modes."""
+    """Persist *creds* atomically with 0600 file / 0700 directory modes.
+
+    The temporary file is created by ``mkstemp`` beside the target (0600
+    from birth, never a shared fixed ``.tmp`` name) and replaced into place;
+    a failed write removes it and leaves any previous store intact.
+    """
     path = auth_file_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(path.parent, AUTH_DIR_MODE)
     except OSError:
         pass  # best effort; `status` reports the resulting modes
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(creds, indent=2, ensure_ascii=False) + "\n",
-                   encoding="utf-8")
-    os.chmod(tmp, AUTH_FILE_MODE)
-    os.replace(tmp, path)
+    _replace_atomically(
+        path, json.dumps(creds, indent=2, ensure_ascii=False) + "\n",
+        mode=AUTH_FILE_MODE)
     return path
 
 
@@ -674,15 +890,14 @@ def summarize_group(raw: dict) -> dict:
     }
 
 
-def print_items(items, as_json: bool, line_suffix=None) -> None:
+def print_items(items, as_json: bool) -> None:
     """Render item summaries as JSON or fixed-width text lines."""
     rows = [summarize_item(item) for item in items]
     if as_json:
         emit_json(rows)
         return
     for row in rows:
-        suffix = line_suffix(row) if line_suffix else ""
-        print(format_item_line(row, suffix))
+        print(format_item_line(row))
 
 
 # ---------------------------------------------------------------------------
@@ -719,9 +934,11 @@ def export_item_bibtex(item_key: str) -> str:
 def export_library_bibtex(include_children: bool) -> str:
     """Export the whole library as BibTeX, paginating at EXPORT_PAGE_SIZE.
 
-    Pagination stops when the ``Total-Results`` response header says the
-    window has passed the end, or — when that header is missing — when a page
-    carries fewer entries than the page size.
+    Pagination stops once the entries received so far reach ``Total-Results``
+    (or, when that header is missing, when a page holds fewer entries than
+    the page size) — no trailing request for an empty page. Running out of
+    ``EXPORT_PAGE_CEILING`` pages with results still outstanding is an
+    error, never a silently truncated export.
     """
     path = USER_ITEMS if include_children else USER_ITEMS_TOP
     pages = []
@@ -733,21 +950,23 @@ def export_library_bibtex(include_children: bool) -> str:
         result = api_get(f"{path}?{query}")
         page = require_ok(f"GET {path} (library BibTeX export)", result).text
         pages.append(page)
+        received = count_bibtex_entries(page)
         total = result.int_header("Total-Results")
         if total is not None:
-            if start >= total:
+            if start + received >= total:
                 break
-        elif count_bibtex_entries(page) < EXPORT_PAGE_SIZE:
+        elif received < EXPORT_PAGE_SIZE:
             break
         start += EXPORT_PAGE_SIZE
+    else:
+        raise SystemExit(
+            "Library BibTeX export hit the %d-page ceiling (%d entries) with "
+            "results still outstanding; refusing to write a truncated .bib. "
+            "Export in parts instead (export-bibtex --item-key per item, or "
+            "export-csljson --collection)."
+            % (EXPORT_PAGE_CEILING, sum(count_bibtex_entries(p) for p in pages)))
     parts = [page.strip() for page in pages if page.strip()]
     return "\n\n".join(parts) + "\n" if parts else ""
-
-
-def write_text_file(path: Path, text: str) -> None:
-    """Create parent directories and overwrite *path* with UTF-8 *text*."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -771,14 +990,7 @@ def fetch_csljson(items_path: str, params: dict = None) -> list:
     query = dict(params or {})
     query["format"] = "csljson"
     result = api_get(f"{items_path}?{urlparse.urlencode(query)}")
-    require_ok(f"GET {items_path} (format=csljson)", result)
-    try:
-        parsed = json.loads(result.text)
-    except ValueError:
-        raise SystemExit(
-            f"GET {items_path} (format=csljson) failed: response was not "
-            f"valid JSON (first {ERROR_SNIPPET_CHARS} chars: "
-            f"{result.text[:ERROR_SNIPPET_CHARS]!r})")
+    parsed = require_json(f"GET {items_path} (format=csljson)", result)
     if not isinstance(parsed, list):
         raise SystemExit(
             f"GET {items_path} (format=csljson) failed: expected a JSON "
@@ -1006,8 +1218,12 @@ CSL_CREATOR_ROLES = ("author", "editor", "translator", "contributor")
 
 
 def _csl_date(value):
-    """CSL date (``date-parts`` or raw string) as a Zotero date string."""
+    """CSL date (``date-parts``, ``literal``/``raw``, or a string) as Zotero text."""
     if isinstance(value, dict):
+        # Free-form dates: "forthcoming", "in press", a raw "2023-01-01", ...
+        literal = value.get("literal", value.get("raw"))
+        if isinstance(literal, str) and literal.strip():
+            return literal.strip()
         parts = value.get("date-parts") or []
         if parts and isinstance(parts[0], list):
             pieces = [str(piece) for piece in parts[0]
@@ -1054,7 +1270,9 @@ def csl_to_zotero_item(csl: dict):
                                  "firstName": given, "lastName": family})
     if creators:
         item["creators"] = creators
-    mapped = (set(CSL_FIELD_MAP) | {"type", "issued", "accessed"}
+    # CSL's own identifiers (`id`, `citation-key`) are consumed by Zotero /
+    # Better BibTeX, not field data, so they are not "unmapped".
+    mapped = (set(CSL_FIELD_MAP) | {"id", "citation-key", "type", "issued", "accessed"}
               | set(CSL_CREATOR_ROLES))
     unmapped = sorted(key for key in csl if key not in mapped)
     return item, unmapped
@@ -1203,20 +1421,55 @@ def cmd_status(args) -> None:
 
 
 def _set_local_api_pref(args, enabled: bool) -> None:
-    """Shared body of `enable` / `disable`: backup, rewrite, maybe restart."""
+    """Shared body of `enable` / `disable`: maybe rewrite prefs.js, maybe restart.
+
+    When prefs.js is already in the requested state nothing is rewritten and
+    no backup appears; a restart still happens if it was asked for. When the
+    file must change *and* Zotero is to be restarted the order is fixed —
+    quit, wait for the shutdown, write, relaunch, wait for the API — because
+    a running Zotero flushes prefs.js as it exits and would otherwise
+    overwrite the new value.
+    """
     _, prefs_path = locate_zotero_profile()
     if prefs_path is None:
         raise SystemExit(
             "Could not locate a Zotero prefs.js. Start Zotero Desktop once so "
             "it creates a profile, then retry this command.")
-    backup = write_local_api_pref(prefs_path, enabled)
+    current = read_local_api_pref(prefs_path)
+    changed = current != enabled
+    restart_requested = bool(args.restart)
+    backup = None
     restarted = False
-    if args.restart:
-        restarted = restart_zotero(wait_for_api=enabled)
+    api_ready = None
+    if changed:
+        if restart_requested:
+            _quit_zotero()
+            if not _wait_until_api_down():
+                raise SystemExit(
+                    "Zotero did not shut down within %.0f s, so prefs.js was left "
+                    "untouched (editing it under a running Zotero means its "
+                    "shutdown flush overwrites the change). Quit Zotero manually, "
+                    "then re-run with --restart." % API_DOWN_TIMEOUT)
+        backup = write_local_api_pref(prefs_path, enabled)
+        if restart_requested:
+            launched = _launch_zotero()
+            if launched and enabled:
+                api_ready = wait_until_api_ready()
+            elif enabled:
+                api_ready = False
+            restarted = bool(launched and api_ready is not False)
+    elif restart_requested:
+        outcome = restart_zotero(wait_for_api=enabled)
+        restarted = outcome["restarted"]
+        api_ready = outcome["api_ready"]
     emit_json({
         "enabled": enabled,
-        "backup": str(backup),
+        "changed": changed,
+        "previous": current,
+        "backup": str(backup) if backup else None,
+        "restart_requested": restart_requested,
         "restarted": restarted,
+        "api_ready": api_ready,
         "status": gather_status(),
     })
 
@@ -1230,12 +1483,14 @@ def cmd_disable(args) -> None:
 
 
 def cmd_restart(args) -> None:
-    restarted = restart_zotero(wait_for_api=True)
-    emit_json({"restarted": restarted})
-    if not restarted:
-        print("Could not control the Zotero process on this platform — "
-              "quit and reopen Zotero manually, then check `status`.",
-              file=sys.stderr)
+    outcome = restart_zotero(wait_for_api=True)
+    emit_json(outcome)
+    if not outcome["restarted"]:
+        print("Zotero could not be restarted end-to-end on this platform "
+              "(quit=%s, shutdown=%s, launched=%s, api_ready=%s) — quit and "
+              "reopen Zotero manually, then check `status`."
+              % (outcome["quit"], outcome["shutdown"], outcome["launched"],
+                 outcome["api_ready"]), file=sys.stderr)
         sys.exit(1)
 
 
@@ -1269,9 +1524,8 @@ def cmd_inventory(args) -> None:
 
 
 def cmd_collections(args) -> None:
-    path = "/api/users/0/collections"
     rows = [summarize_collection(c)
-            for c in require_json(f"GET {path}", api_get(path))]
+            for c in require_json(f"GET {USER_COLLECTIONS}", api_get(USER_COLLECTIONS))]
     if args.json:
         emit_json(rows)
         return
@@ -1283,8 +1537,7 @@ def cmd_collections(args) -> None:
 
 
 def cmd_tags(args) -> None:
-    path = "/api/users/0/tags"
-    rows = [summarize_tag(t) for t in require_json(f"GET {path}", api_get(path))]
+    rows = [summarize_tag(t) for t in require_json(f"GET {USER_TAGS}", api_get(USER_TAGS))]
     if args.json:
         emit_json(rows)
         return
@@ -1293,8 +1546,7 @@ def cmd_tags(args) -> None:
 
 
 def cmd_groups(args) -> None:
-    path = "/api/users/0/groups"
-    rows = [summarize_group(g) for g in require_json(f"GET {path}", api_get(path))]
+    rows = [summarize_group(g) for g in require_json(f"GET {USER_GROUPS}", api_get(USER_GROUPS))]
     if args.json:
         emit_json(rows)
         return
@@ -1676,8 +1928,10 @@ def cmd_cite(args) -> None:
         if (not parent.is_dir() or not os.access(parent, parent_mode)
                 or (path.exists() and not os.access(path, os.W_OK))):
             raise SystemExit(f"Destination is not writable: {path}")
-    text = target.read_text(encoding="utf-8") if target.is_file() else ""
-    existing = bib_path.read_text(encoding="utf-8") if bib_path.is_file() else ""
+    # newline="" keeps CRLF/LF exactly as stored so the rewrite does not
+    # convert the user's draft or .bib to the other style.
+    text = read_text_preserving_newlines(target) if target.is_file() else ""
+    existing = read_text_preserving_newlines(bib_path) if bib_path.is_file() else ""
     if args.marker is not None and (not args.marker or args.marker not in text):
         raise SystemExit(f"Marker not found in {target}: {args.marker}")
     item = _locate_item_for_cite(args)
@@ -1692,9 +1946,11 @@ def cmd_cite(args) -> None:
 
     entry_added = False
     if not bibtex_key_pattern(bibtex_key).search(existing):
-        entry = entry_text.strip()
-        merged = (existing.rstrip() + "\n\n" + entry + "\n") if existing.strip() \
-            else entry + "\n"
+        bib_newline = newline_of(existing)
+        entry = with_newlines(entry_text.strip(), bib_newline)
+        merged = (with_newlines(existing.rstrip(), bib_newline) + bib_newline * 2
+                  + entry + bib_newline) if existing.strip() \
+            else entry + bib_newline
         write_text_file(bib_path, merged)
         entry_added = True
 
@@ -1703,12 +1959,13 @@ def cmd_cite(args) -> None:
     else:
         citation = "[@%s]" % bibtex_key
 
+    draft_newline = newline_of(text)
     if args.marker is not None:
         text = text.replace(args.marker, citation, 1)
     else:
         if text and not text.endswith("\n"):
-            text += "\n"
-        text += citation + "\n"
+            text += draft_newline
+        text += citation + draft_newline
     try:
         write_text_file(target, text)
     except OSError as exc:
@@ -1772,7 +2029,7 @@ def cmd_bbt_citekeys(args) -> None:
             found = set(_BIBTEX_ENTRY_RE.findall(entry_text))
             verification["verified"] = [ck for ck in citekeys if ck in found]
 
-    pinned = {}
+    pinned, failed = [], []
     if args.pin:
         targets = [row for row in results if row["citekey"]]
         if not targets:
@@ -1790,44 +2047,54 @@ def cmd_bbt_citekeys(args) -> None:
         print_planned_change(lines)
         if not args.yes:
             refuse_without_yes("pin the citekeys")
+        # One failed PATCH must not erase the progress made before it: every
+        # item is attempted, and the outcome lists what was and was not done.
         for row in targets:
-            key = row["item"]
-            path = "%s/%s" % (USER_ITEMS, urlparse.quote(key, safe=""))
-            current = require_json("GET %s" % path, api_get(path))
-            data = current.get("data") if isinstance(current, dict) else None
-            if not isinstance(data, dict):
-                raise SystemExit("Could not read item %s — is it a valid "
-                                 "item key?" % key)
-            new_extra = pinned_extra_text(str(data.get("extra") or ""),
-                                          row["citekey"])
-            headers = ({"If-Unmodified-Since-Version": str(current.get("version"))}
-                       if current.get("version") else None)
-            result = api_write("PATCH", path, json_body={"extra": new_extra},
-                               extra_headers=headers)
-            require_write_ok("PATCH %s (pin)" % path, result)
-            pinned[key] = True
-            row["pinned"] = True
+            error = _pin_citekey(row["item"], row["citekey"])
+            if error is None:
+                pinned.append(row["item"])
+                row["pinned"] = True
+            else:
+                failed.append({"item": row["item"], "citekey": row["citekey"],
+                               "error": error})
+                row["pinned"] = False
+                row["pin_error"] = error
 
     if args.json:
         emit_json({"bbt": bbt, "results": results,
-                   "verification": verification, "pinned": pinned})
-        return
-    print("better-bibtex: available (cayw probe ready)")
-    for row in results:
-        if row["citekey"]:
-            flags = ""
-            if row["citekey"] in verification.get("verified", []):
-                flags += " verified"
-            if row.get("pinned"):
-                flags += " pinned"
-            print("%-10s %s%s" % (row["item"], row["citekey"], flags))
-        else:
-            print("%-10s ? (%s)" % (row["item"], row.get("detail", "unresolved")))
+                   "verification": verification, "pinned": pinned,
+                   "failed": failed})
+    else:
+        print("better-bibtex: available (cayw probe ready)")
+        for row in results:
+            if row["citekey"]:
+                flags = ""
+                if row["citekey"] in verification.get("verified", []):
+                    flags += " verified"
+                if row.get("pinned"):
+                    flags += " pinned"
+                print("%-10s %s%s" % (row["item"], row["citekey"], flags))
+            else:
+                print("%-10s ? (%s)" % (row["item"], row.get("detail", "unresolved")))
     if verification.get("error"):
         print("[warning] %s" % verification["error"], file=sys.stderr)
         print("          (keys still come from the csljson citation-key, "
               "which equals the BBT key while the plugin is installed)",
               file=sys.stderr)
+    for entry in failed:
+        print("[warning] pin failed for %s -> %s: %s"
+              % (entry["item"], entry["citekey"], entry["error"]), file=sys.stderr)
+    if failed:
+        return 1
+    return None
+
+
+def _exit_message(exc: SystemExit) -> str:
+    """Text of a SystemExit raised by the require_* helpers."""
+    code = exc.code
+    if isinstance(code, str) and code.strip():
+        return code
+    return "exited with code %s" % (code,)
 
 
 def cmd_selected_target(args) -> None:
@@ -1851,10 +2118,7 @@ def _run_import(format_label: str, args) -> None:
             "with the user (see `selected-target`), then re-run with --yes.")
     if args.file is not None:
         source = expand_path(args.file)
-        try:
-            text = source.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise SystemExit(f"Could not read {source}: {exc}")
+        text = read_text_or_exit(source, "%s records" % format_label)
     else:
         text = args.text
     if not text.strip():
@@ -1899,7 +2163,8 @@ def refuse_without_yes(noun: str) -> None:
         "re-run with --yes." % noun)
 
 
-def _parse_json_argument(text: str, flag: str):
+def parse_json_or_exit(text: str, flag: str):
+    """Parse a JSON command-line/file argument, or exit naming *flag*."""
     try:
         return json.loads(text)
     except ValueError as exc:
@@ -1922,6 +2187,75 @@ def _normalize_tags(value):
         if name:
             tags.append({"tag": name})
     return tags
+
+
+# Shared tails of the local-API write commands ----------------------------
+
+def _version_headers(obj) -> dict:
+    """``If-Unmodified-Since-Version`` for a read item/collection (or ``{}`)."""
+    version = obj.get("version") if isinstance(obj, dict) else None
+    return {"If-Unmodified-Since-Version": str(version)} if version else {}
+
+
+def _patch_with_version_guard(path: str, changes: dict) -> HttpResult:
+    """GET *path*, then PATCH *changes* under the version just read."""
+    current = require_json("GET %s" % path, api_get(path))
+    result = api_write("PATCH", path, json_body=changes,
+                       extra_headers=_version_headers(current))
+    return require_write_ok("PATCH %s" % path, result)
+
+
+def _new_version(result: HttpResult):
+    """Version reported by a PATCH/PUT response body or header."""
+    payload = parse_json_body(result)
+    version = payload.get("version") if isinstance(payload, dict) else None
+    return version if version is not None else result.int_header("Last-Modified-Version")
+
+
+def _delete_with_path(path: str) -> HttpResult:
+    """Authorized DELETE of *path* (always to the Zotero trash)."""
+    result = api_write("DELETE", path)
+    return require_write_ok("DELETE %s" % path, result)
+
+
+def _created_key(payload):
+    """Key of the first ``successful`` entry of a write-array response."""
+    successful = payload.get("successful") if isinstance(payload, dict) else None
+    if isinstance(successful, dict) and successful:
+        first = next(iter(successful.values()))
+        if isinstance(first, dict):
+            return first.get("key") or (first.get("data") or {}).get("key")
+    return None
+
+
+def _reject_failed_objects(payload, what: str) -> None:
+    """Exit when a write-array response reports per-object failures."""
+    failed = payload.get("failed") if isinstance(payload, dict) else None
+    if failed:
+        raise SystemExit("%s reported failures: %s"
+                         % (what, json.dumps(failed, ensure_ascii=False)[:ERROR_SNIPPET_CHARS]))
+
+
+def _pin_citekey(item_key: str, citekey: str):
+    """PATCH the ``Citation Key: <citekey>`` line into one item's Extra.
+
+    Returns None on success, otherwise the error text — so a multi-item pin
+    can report exactly what was and was not done instead of aborting
+    mid-loop.
+    """
+    path = "%s/%s" % (USER_ITEMS, urlparse.quote(item_key, safe=""))
+    try:
+        current = require_json("GET %s" % path, api_get(path))
+        data = current.get("data") if isinstance(current, dict) else None
+        if not isinstance(data, dict):
+            return "could not read item %s — is it a valid item key?" % item_key
+        new_extra = pinned_extra_text(str(data.get("extra") or ""), citekey)
+        result = api_write("PATCH", path, json_body={"extra": new_extra},
+                           extra_headers=_version_headers(current))
+        require_write_ok("PATCH %s (pin)" % path, result)
+    except SystemExit as exc:
+        return _exit_message(exc)
+    return None
 
 
 def cmd_authorize(args) -> None:
@@ -1985,12 +2319,8 @@ def _read_csljson(path_text: str) -> dict:
     if path_text == "-":
         raw = sys.stdin.read()
     else:
-        path = expand_path(path_text)
-        try:
-            raw = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise SystemExit("Could not read CSL JSON from %s: %s" % (path, exc))
-    parsed = _parse_json_argument(raw, "--from-csljson file")
+        raw = read_text_or_exit(expand_path(path_text), "CSL JSON")
+    parsed = parse_json_or_exit(raw, "--from-csljson file")
     if isinstance(parsed, list):
         if not parsed:
             raise SystemExit("The CSL JSON input is an empty array.")
@@ -2015,7 +2345,7 @@ def _build_item_payload(args):
     else:
         item = {}
     if args.fields:
-        overlay = _parse_json_argument(args.fields, "--fields")
+        overlay = parse_json_or_exit(args.fields, "--fields")
         if not isinstance(overlay, dict):
             raise SystemExit("--fields must be a JSON object")
         item.update(overlay)
@@ -2060,18 +2390,8 @@ def cmd_item_create(args) -> None:
     result = api_write("POST", USER_ITEMS, json_body=[item])
     require_write_ok("POST %s" % USER_ITEMS, result)
     payload = parse_json_body(result)
-    created_key = None
-    if isinstance(payload, dict):
-        successful = payload.get("successful")
-        if isinstance(successful, dict) and successful:
-            first = next(iter(successful.values()))
-            if isinstance(first, dict):
-                created_key = (first.get("key")
-                               or (first.get("data") or {}).get("key"))
-        if payload.get("failed"):
-            raise SystemExit("Item creation reported failures: %s"
-                             % json.dumps(payload["failed"],
-                                          ensure_ascii=False)[:ERROR_SNIPPET_CHARS])
+    created_key = _created_key(payload)
+    _reject_failed_objects(payload, "Item creation")
     emit_json({
         "created": True,
         "key": created_key,
@@ -2084,7 +2404,7 @@ def cmd_item_create(args) -> None:
 
 
 def cmd_item_update(args) -> None:
-    fields = _parse_json_argument(args.fields, "--fields")
+    fields = parse_json_or_exit(args.fields, "--fields")
     if not isinstance(fields, dict) or not fields:
         raise SystemExit("--fields must be a non-empty JSON object of field updates")
     for forbidden in ("itemType", "key", "version"):
@@ -2101,16 +2421,8 @@ def cmd_item_update(args) -> None:
     print_planned_change(lines)
     if not args.yes:
         refuse_without_yes("update the item")
-    current = require_json("GET %s" % path, api_get(path))
-    version = current.get("version") if isinstance(current, dict) else None
-    headers = {"If-Unmodified-Since-Version": str(version)} if version else None
-    result = api_write("PATCH", path, json_body=fields, extra_headers=headers)
-    require_write_ok("PATCH %s" % path, result)
-    payload = parse_json_body(result)
-    new_version = payload.get("version") if isinstance(payload, dict) else None
-    if new_version is None:
-        new_version = result.int_header("Last-Modified-Version")
-    emit_json({"updated": True, "item": key, "version": new_version,
+    result = _patch_with_version_guard(path, fields)
+    emit_json({"updated": True, "item": key, "version": _new_version(result),
                "status": result.status})
 
 
@@ -2126,8 +2438,7 @@ def cmd_item_delete(args) -> None:
     print_planned_change(lines)
     if not args.yes:
         refuse_without_yes("delete the item")
-    result = api_write("DELETE", path)
-    require_write_ok("DELETE %s" % path, result)
+    result = _delete_with_path(path)
     emit_json({"deleted": True, "item": key, "trashed": True,
                "status": result.status})
 
@@ -2149,18 +2460,8 @@ def cmd_collection_create(args) -> None:
     result = api_write("POST", USER_COLLECTIONS, json_body=body)
     require_write_ok("POST %s" % USER_COLLECTIONS, result)
     payload = parse_json_body(result)
-    created_key = None
-    if isinstance(payload, dict):
-        successful = payload.get("successful")
-        if isinstance(successful, dict) and successful:
-            first = next(iter(successful.values()))
-            if isinstance(first, dict):
-                created_key = (first.get("key")
-                               or (first.get("data") or {}).get("key"))
-        if payload.get("failed"):
-            raise SystemExit("Collection creation reported failures: %s"
-                             % json.dumps(payload["failed"],
-                                          ensure_ascii=False)[:ERROR_SNIPPET_CHARS])
+    created_key = _created_key(payload)
+    _reject_failed_objects(payload, "Collection creation")
     emit_json({"created": True, "key": created_key, "name": name,
                "response": payload})
 
@@ -2187,16 +2488,8 @@ def cmd_collection_update(args) -> None:
     print_planned_change(lines)
     if not args.yes:
         refuse_without_yes("update the collection")
-    current = require_json("GET %s" % path, api_get(path))
-    version = current.get("version") if isinstance(current, dict) else None
-    headers = {"If-Unmodified-Since-Version": str(version)} if version else None
-    result = api_write("PATCH", path, json_body=changes, extra_headers=headers)
-    require_write_ok("PATCH %s" % path, result)
-    payload = parse_json_body(result)
-    new_version = payload.get("version") if isinstance(payload, dict) else None
-    if new_version is None:
-        new_version = result.int_header("Last-Modified-Version")
-    emit_json({"updated": True, "collection": key, "version": new_version,
+    result = _patch_with_version_guard(path, changes)
+    emit_json({"updated": True, "collection": key, "version": _new_version(result),
                "status": result.status})
 
 
@@ -2212,8 +2505,7 @@ def cmd_collection_delete(args) -> None:
     print_planned_change(lines)
     if not args.yes:
         refuse_without_yes("delete the collection")
-    result = api_write("DELETE", path)
-    require_write_ok("DELETE %s" % path, result)
+    result = _delete_with_path(path)
     emit_json({"deleted": True, "collection": key, "status": result.status})
 
 
@@ -2243,10 +2535,8 @@ def cmd_tag_delete(args) -> None:
         raise SystemExit(
             "Item %s has no tag %r (current tags: %s)"
             % (key, tag, ", ".join(entry["tag"] for entry in current_tags) or "none"))
-    version = current.get("version")
-    headers = {"If-Unmodified-Since-Version": str(version)} if version else None
     result = api_write("PATCH", path, json_body={"tags": remaining},
-                       extra_headers=headers)
+                       extra_headers=_version_headers(current))
     require_write_ok("PATCH %s" % path, result)
     emit_json({"removed": True, "item": key, "tag": tag,
                "remaining_tags": [entry["tag"] for entry in remaining]})
@@ -2258,11 +2548,7 @@ _PAGES_ARG_RE = re.compile(r"^\s*(\d+)(?:\s*/\s*(\d+))?\s*$")
 def cmd_set_fulltext(args) -> None:
     """PUT an attachment's full-text index (external/OCR text into Zotero)."""
     if args.text_file is not None:
-        source = expand_path(args.text_file)
-        try:
-            text = source.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise SystemExit(f"Could not read {source}: {exc}")
+        text = read_text_or_exit(expand_path(args.text_file), "the full text")
     else:
         text = args.text
     if not text.strip():
@@ -2332,11 +2618,7 @@ def _title_from_html(html: str, uri: str) -> str:
 
 def _load_html_argument(args) -> str:
     if args.html_file is not None:
-        path = expand_path(args.html_file)
-        try:
-            return path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise SystemExit("Could not read HTML from %s: %s" % (path, exc))
+        return read_text_or_exit(expand_path(args.html_file), "HTML")
     return args.html or ""
 
 
@@ -2418,14 +2700,11 @@ def _selected_connector_target_info() -> dict:
 def _load_items_argument(args):
     """Connector-format items JSON from --items/--items-file, or None."""
     if args.items is not None:
-        parsed = _parse_json_argument(args.items, "--items")
+        parsed = parse_json_or_exit(args.items, "--items")
     elif args.items_file is not None:
-        path = expand_path(args.items_file)
-        try:
-            raw = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            raise SystemExit("Could not read items JSON from %s: %s" % (path, exc))
-        parsed = _parse_json_argument(raw, "--items-file")
+        parsed = parse_json_or_exit(
+            read_text_or_exit(expand_path(args.items_file), "items JSON"),
+            "--items-file")
     else:
         return None
     if isinstance(parsed, dict):
@@ -2441,6 +2720,8 @@ def _load_items_argument(args):
 
 def _web_save_candidates(title, items_path=USER_ITEMS_TOP):
     """Return a complete bounded search, or None if completeness is unknown."""
+    if not isinstance(title, str) or not title.strip():
+        return None  # nothing to search for, so no baseline can be built
     items, keys = [], set()
     expected_total = version = None
     for page in range(WEB_SAVE_CANDIDATE_PAGE_CEILING):
@@ -2537,6 +2818,13 @@ def cmd_web_save(args) -> None:
         items = [{"itemType": "webpage", "title": _title_from_html(html, args.uri),
                   "url": args.uri, "attachments": [], "tags": []}]
         synthesized = True
+    # Verification matches saved items by title, so an untitled --items entry
+    # could never be confirmed — refuse it before anything is written.
+    for index, item in enumerate(items):
+        if not isinstance(item.get("title"), str) or not item["title"].strip():
+            raise SystemExit(
+                "--items entry %d has no title; web-save verifies saves by "
+                "title and refuses to write an item it could not confirm" % index)
     extra_tags = _parse_tags_argument(args.tags)
     for item in items:
         merged = [entry["tag"] for entry in _normalize_tags(item.get("tags"))]
@@ -2717,6 +3005,10 @@ def build_parser() -> argparse.ArgumentParser:
         sub = commands.add_parser(name, help=help_text, description=help_text,
                                   parents=[common])
         sub.set_defaults(func=func)
+        # One uniform contract: every subcommand takes --json. Write commands
+        # then parse it (instead of failing with usage_error) and main()
+        # can read args.json rather than sniffing argv.
+        _add_json_flag(sub)
         return sub
 
     def add_yes_flag(sub, what):
@@ -2724,8 +3016,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="confirm the %s; without this flag the command "
                               "refuses to touch the library" % what)
 
-    _add_json_flag(command("status", "Check Zotero readiness (never fails "
-                           "when services are down)", cmd_status))
+    command("status", "Check Zotero readiness (never fails "
+           "when services are down)", cmd_status)
 
     for name, help_text, func in (
             ("enable", "Enable the local API pref (backs up prefs.js first)", cmd_enable),
@@ -2736,23 +3028,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     command("restart", "Restart Zotero and wait for the local API", cmd_restart)
 
-    _add_json_flag(command("probe", "Probe every read-only endpoint this tool "
-                           "uses", cmd_probe))
+    command("probe", "Probe every read-only endpoint this tool "
+           "uses", cmd_probe)
 
     sub = command("inventory", "List library items (top-level by default)",
                   cmd_inventory)
     _add_children_flag(sub)
-    _add_json_flag(sub)
     _add_range_flags(sub)
 
-    _add_json_flag(command("collections", "List collections", cmd_collections))
-    _add_json_flag(command("tags", "List tags with item counts", cmd_tags))
-    _add_json_flag(command("groups", "List group libraries visible locally",
-                           cmd_groups))
+    command("collections", "List collections", cmd_collections)
+    command("tags", "List tags with item counts", cmd_tags)
+    command("groups", "List group libraries visible locally",
+            cmd_groups)
 
-    _add_json_flag(command("searches", "List saved searches (key, name, "
-                           "conditions); run one with `search --saved <key>`",
-                           cmd_searches))
+    command("searches", "List saved searches (key, name, "
+            "conditions); run one with `search --saved <key>`",
+            cmd_searches)
 
     sub = command("search", "Search top-level items, or execute a saved "
                   "search (--saved)", cmd_search)
@@ -2766,7 +3057,6 @@ def build_parser() -> argparse.ArgumentParser:
                      help="also resolve each result's citation key (one "
                           "format=csljson request per 50 items; per-item "
                           "BibTeX export as fallback)")
-    _add_json_flag(sub)
     _add_range_flags(sub)
 
     sub = command("export-bibtex", "Export items as BibTeX", cmd_export_bibtex)
@@ -2794,12 +3084,10 @@ def build_parser() -> argparse.ArgumentParser:
                   "top-level item", cmd_citations)
     sub.add_argument("--style", default="apa",
                      help="CSL style id or name (default: apa)")
-    _add_json_flag(sub)
 
     sub = command("children", "List notes/attachments attached to an item",
                   cmd_children)
     sub.add_argument("item_key", help="Zotero item key, e.g. PXW99EKT")
-    _add_json_flag(sub)
 
     sub = command("fulltext", "Print the indexed full text of an attachment "
                   "(privacy-sensitive)", cmd_fulltext)
@@ -2830,7 +3118,6 @@ def build_parser() -> argparse.ArgumentParser:
                      help="fetch at most this many annotations (item scope "
                           "walks attachments; limit applies to library/ "
                           "collection scope)")
-    _add_json_flag(sub)
 
     sub = command("cite", "Insert a citation into a LaTeX or Markdown draft",
                   cmd_cite)
@@ -2848,7 +3135,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--no-bbt", dest="no_bbt", action="store_true",
                      help="skip Better BibTeX and use Zotero's own export key "
                           "even when the plugin is available")
-    _add_json_flag(sub)
 
     sub = command("bbt-citekeys", "Resolve Better BibTeX citekeys for item "
                   "keys (read-only; optional --pin is a local API write)",
@@ -2859,10 +3145,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="also pin each key (writes a 'Citation Key: <key>' "
                           "line to the item's Extra field; requires --yes)")
     add_yes_flag(sub, "citekey pinning")
-    _add_json_flag(sub)
 
-    _add_json_flag(command("selected-target", "Show the library/collection "
-                           "currently selected in Zotero", cmd_selected_target))
+    command("selected-target", "Show the library/collection "
+           "currently selected in Zotero", cmd_selected_target)
 
     for name, help_text, func in (
             ("import-bibtex", "Import BibTeX records into the selected "
@@ -2967,7 +3252,6 @@ def build_parser() -> argparse.ArgumentParser:
     html_source.add_argument("--html-file", help="read the page HTML from this file")
     html_source.add_argument("--html", help="page HTML passed inline")
     sub.add_argument("--cookie", help="optional cookie header for the page")
-    _add_json_flag(sub)
 
     sub = command("web-save", "Save a web page into Zotero via the connector "
                   "(detect -> saveItems -> updateSession; --yes required)",
@@ -2991,7 +3275,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--session",
                      help="connector session id (default: auto-generated)")
     add_yes_flag(sub, "web save")
-    _add_json_flag(sub)
 
     return parser
 
@@ -3006,53 +3289,71 @@ def _json_error(kind, message):
                      ensure_ascii=False), file=sys.stderr)
 
 
+def _argparse_error_detail(usage_text: str) -> str:
+    """The ``prog: error: ...`` line argparse printed, or a generic fallback."""
+    for line in reversed(usage_text.strip().splitlines()):
+        if ": error: " in line:
+            return line.split(": error: ", 1)[1].strip()
+    return "Invalid arguments"
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    json_mode = "--json" in argv
-    if json_mode:
-        # Do not mix argparse's prose with the machine-readable error stream.
-        with contextlib.redirect_stderr(io.StringIO()):
-            try:
-                args = build_parser().parse_args(argv)
-            except SystemExit as exc:
-                if exc.code:
-                    _parse_failed = True
-                else:
-                    return 0
-            else:
-                _parse_failed = False
-        if _parse_failed:
-            _json_error("usage_error", "Invalid arguments; run the command with --help")
+    usage = io.StringIO()
+    try:
+        # argparse's prose never reaches stderr unasked: it is replayed only
+        # for a non-JSON usage error below.
+        with contextlib.redirect_stderr(usage):
+            args = build_parser().parse_args(argv)
+    except SystemExit as exc:
+        if not exc.code:
+            return 0  # --help: argparse already printed to stdout
+        if "--json" in argv:
+            # The parser rejected the line before args.json could be read.
+            _json_error("usage_error", "%s; run the command with --help"
+                        % _argparse_error_detail(usage.getvalue()))
             return 2
-    else:
-        args = build_parser().parse_args(argv)
+        sys.stderr.write(usage.getvalue())
+        raise
+    json_mode = bool(getattr(args, "json", False))
     override = getattr(args, "auth_file", None)
     if override:
         os.environ[AUTH_FILE_ENV] = override
     diagnostics = io.StringIO()
+
+    def finish(code: int, message, kind: str = "command_failed") -> int:
+        if not json_mode:
+            return code
+        # Planned-change blocks and [warning] lines are part of the result;
+        # they stay on stderr above the JSON error, never dropped.
+        sys.stderr.write(diagnostics.getvalue())
+        if code:
+            _json_error(kind, message)
+        return code
+
     try:
         with contextlib.redirect_stderr(diagnostics) if json_mode else contextlib.nullcontext():
             code = args.func(args) or 0
-        if json_mode:
-            if code:
-                _json_error("partial_result", "Inspect the partial result on stdout; "
-                            "an accepted write must not be retried automatically")
-            else:
-                sys.stderr.write(diagnostics.getvalue())
-        return code
     except SystemExit as exc:
         if not json_mode:
             raise
-        code = exc.code if isinstance(exc.code, int) else 1
-        if code:
-            _json_error("command_failed", str(exc.code) if not isinstance(exc.code, int)
-                        else "Command failed; inspect any partial result before retrying")
-        return code
+        if exc.code is None:
+            code, message = 0, None  # bare SystemExit: success, as the interpreter reads it
+        elif isinstance(exc.code, int):
+            code, message = exc.code, "Command failed; inspect any partial result before retrying"
+        else:
+            code, message = 1, str(exc.code)
+        return finish(code, message)
     except (OSError, ValueError) as exc:
-        if json_mode:
-            _json_error("command_failed", exc)
-            return 1
-        raise SystemExit(str(exc))
+        if not json_mode:
+            raise SystemExit(str(exc))
+        return finish(1, exc)
+    except Exception as exc:  # noqa: BLE001 - the JSON stream must stay JSON
+        if not json_mode:
+            raise
+        return finish(1, "%s: %s" % (type(exc).__name__, exc))
+    return finish(code, "Inspect the partial result on stdout; an accepted write "
+                "must not be retried automatically", "partial_result")
 
 
 if __name__ == "__main__":

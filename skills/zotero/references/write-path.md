@@ -5,8 +5,10 @@ through the Zotero 10+ local API and need a local API key. Obtain it once
 per Zotero instance:
 
 ```bash
-python3 scripts/zotero.py authorize
+python3 "<SKILL_ROOT>/scripts/zotero.py" authorize
 ```
+
+Resolve `<SKILL_ROOT>` to this skill's directory (every example below assumes it).
 
 - **First run pops a dialog in the Zotero window**: tell the user to
   switch to Zotero and click "Allow" (or "Always Allow" to suppress
@@ -23,7 +25,9 @@ python3 scripts/zotero.py authorize
   and Zotero's settings can revoke it — keep the `--yes` discipline below.
 
 Write commands (each prints the planned change first, then refuses with
-exit code 1 unless `--yes` is passed):
+exit code 1 unless `--yes` is passed; all of them also accept `--json`, in
+which case the planned change stays on stderr above the error object and
+stdout carries only the result payload):
 
 | Command | One-line purpose |
 |---|---|
@@ -40,3 +44,15 @@ Before passing `--yes`, resolve the exact records, target collection, and
 field values against the user's request or an applicable standing grant.
 An already explicit authorization covers that operation; ask only for
 missing details or a change outside its scope.
+
+## Tests
+
+`tests/test_zotero.py` is an offline `unittest` suite (fake HTTP server,
+recorded subprocess calls, temporary directories — it never touches the
+live Zotero app, a real `prefs.js`, or the real credential store):
+
+```bash
+python3 -B -m unittest discover -s "<SKILL_ROOT>/tests" -p "test_*.py"
+```
+
+Run it with `-B` so no `__pycache__` is left inside the skill directory.

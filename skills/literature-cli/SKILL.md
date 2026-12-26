@@ -17,7 +17,7 @@ In this skill and its references, `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, an
 Resolve `<SKILL_ROOT>` to this skill's absolute directory before running commands.
 
 ```bash
-lit() { python3 "<SKILL_ROOT>/scripts/literature/cli.py" "$@"; }
+lit() { uv run "<SKILL_ROOT>/scripts/literature/cli.py" "$@"; }   # PEP 723 metadata provisions requests + pypdf
 lit doctor
 mkdir -p "<PROJECT>" && lit search "teacher workload" --source oa,eric --limit 20 --project "<PROJECT>"
 lit show --project "<PROJECT>"            # paginated: inspect page.total, use --limit/--offset/--selected
@@ -30,7 +30,7 @@ Other subcommands (`exclude`, `resolve`, `validate`, `attach`, `details`, `simil
 
 ## Operating rules
 
-- **Runtime:** Python 3.11+ with `requests` and `pypdf`. If `lit doctor` reports missing packages, create `<SKILL_ROOT>/.venv` and install `scripts/literature/requirements.txt`.
+- **Runtime:** `cli.py` carries PEP 723 inline metadata (`requires-python = ">=3.11"`, `requests>=2.32,<3`, `pypdf>=6,<8`), so `uv run` provisions a matching interpreter with both packages before each invocation and nothing needs a manual install. `python3 "<SKILL_ROOT>/scripts/literature/cli.py"` inside an activated virtual environment works the same way once `scripts/literature/requirements.txt` (the same two pins; a unit test keeps them in sync) is installed. `lit doctor` probes the interpreter and each package dynamically and exits `4` with one `dependency_missing` error per problem, each naming the `uv run` or `requirements.txt` remedy.
 - **Project directory:** Create `<PROJECT>` before passing `--project <PROJECT>`. Every project command requires `--project`; `search` without `--project` runs statelessly (as do `doctor`, `sources`, `details`, and `validate --file`).
 - **Single writer:** Run mutating commands sequentially (`select` and `acquire` accept multiple IDs in one call); a concurrent writer exits `75` (`lock_busy`).
 - **Workspace isolation:** You MUST keep project databases, PDFs, and notes inside `<PROJECT>` and MUST NOT write them into `<SKILL_ROOT>`, because the skill directory is shared and version-controlled.

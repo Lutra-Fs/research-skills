@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from unittest import mock
 SCRIPT = Path(__file__).parents[1] / "scripts/literature/search.py"
 sys.path.insert(0,str(SCRIPT.resolve().parent))
 import search as lit_search
+import acquisition as acq
 import credentials
 import cli
 
@@ -32,7 +34,7 @@ class FakePassRuntime:
         self.config_calls = []
         self.read_calls = []
 
-    def load_codex_env_value(self, name):
+    def read_env_value(self, name):
         self.config_calls.append(name)
         return self.values.get(name)
 
@@ -495,6 +497,71 @@ class ProtonPassCredentialTests(unittest.TestCase):
             "https://repository.example.test/mixed",
         )
         self.assertFalse(request.call_args.kwargs["allow_redirects"])
+
+
+class InjectedEnvironmentCredentialTests(unittest.TestCase):
+    """The real environment adapter: the specific reason a key is missing is preserved, never the value."""
+
+    def setUp(self):
+        credentials.CACHE.clear()
+        lit_search._PROVIDER_WARNING_CACHE.clear()
+        # Force credentials.runtime() to build the real _InjectedEnvironment on first use.
+        credentials._RUNTIME = None
+        credentials._LOADED = False
+
+    def test_unresolved_secret_uri_is_credential_not_injected(self):
+        with mock.patch.dict(os.environ, {"OPENALEX_API_KEY_PASS_URI": "pass://private-share/private-item/credential"}):
+            key, status = credentials.provider_key("openalex")
+        self.assertIsNone(key)
+        self.assertEqual(status, "credential_not_injected")
+        # The status is cached, so the environment is not re-read.
+        with mock.patch.dict(os.environ, {"OPENALEX_API_KEY_PASS_URI": "resolved-key"}):
+            self.assertEqual(credentials.provider_key("openalex"), (None, "credential_not_injected"))
+
+    def test_control_character_in_injected_value_is_credential_invalid(self):
+        with mock.patch.dict(os.environ, {"TROVE_API_KEY_PASS_URI": "abc\x01def"}):
+            key, status = credentials.provider_key("trove")
+        self.assertIsNone(key)
+        self.assertEqual(status, "credential_invalid")
+
+    def test_oversized_injected_value_is_credential_invalid(self):
+        with mock.patch.dict(os.environ, {"TROVE_API_KEY_PASS_URI": "k" * 8193}):
+            self.assertEqual(credentials.provider_key("trove"), (None, "credential_invalid"))
+
+    def test_plain_injected_value_is_configured(self):
+        with mock.patch.dict(os.environ, {"SEMANTIC_SCHOLAR_API_KEY_PASS_URI": "  plain-key  "}):
+            self.assertEqual(credentials.provider_key("semantic_scholar"), ("plain-key", "configured"))
+
+    def test_status_hints_name_the_problem_and_never_a_secret(self):
+        hint = credentials.status_hint("credential_not_injected")
+        self.assertIn("unresolved secret URI", hint)
+        self.assertTrue(credentials.status_hint("credential_invalid").startswith("is invalid"))
+        self.assertEqual(credentials.status_hint("credential_not_configured"), "is not configured")
+        self.assertEqual(credentials.status_hint("something-else"), "is unavailable")
+        for status in credentials.STATUS_HINTS:
+            serialized = json.dumps(credentials.status_hint(status))
+            self.assertNotIn("pass://", serialized)
+            self.assertNotIn("private-share", serialized)
+
+    def test_search_warning_for_not_injected_explains_the_unresolved_uri(self):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            lit_search._warn_anonymous_provider("openalex", "credential_not_injected")
+            lit_search._warn_anonymous_provider("openalex", "credential_not_injected")  # warned once
+        warning = stderr.getvalue()
+        self.assertEqual(warning.count("continuing anonymously"), 1)
+        self.assertIn("OpenAlex", warning)
+        self.assertIn("unresolved secret URI", warning)
+        self.assertNotIn("pass://", warning)
+
+    def test_acquisition_attempt_warning_carries_the_specific_code(self):
+        warning = acq._credential_warning("OpenAlex", "credential_not_injected")
+        self.assertIn("credential_not_injected", warning)
+        self.assertIn("unresolved secret URI", warning)
+        self.assertIn("anonymous access attempted", warning)
+        # Unknown codes are sanitized before they can echo anything.
+        self.assertTrue(acq._credential_warning("OpenAlex", "RAW-SECRET pass://x").startswith("OpenAlex API credential"))
+        self.assertNotIn("RAW-SECRET", acq._credential_warning("OpenAlex", "RAW-SECRET pass://x"))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,13 @@ The local API and the connector server share this one port. **Reads** under
 from `POST /api/local/authorize` (see below). Connector endpoints
 (`/connector/*`) need no key at all. The **Better BibTeX** plugin (when
 installed) also serves its endpoints (`/better-bibtex/*`) on this same port
-— its old standalone port 23319 no longer exists on BBT 9 / Zotero 10.
+— its old standalone port 23319 answered connection-refused on the BBT 9 /
+Zotero 10 builds observed, so expect it there and re-probe before relying on
+either port.
+
+Statements below that are pinned to a version (10.0.1, BBT 9.0.63) describe
+what was observed on that build; re-probe with `probe` / `status` before
+building on a presence or absence elsewhere.
 
 ## Request headers
 
@@ -106,13 +112,13 @@ one at a time).
   it.
 - **Delete semantics.** `DELETE …/items/<key>` and
   `DELETE …/collections/<key>` move the object to the Zotero trash
-  (recoverable there). There is **no** permanent-delete endpoint
-  (`emptyTrash` does not exist in the local API). `tag-delete` in this
+  (recoverable there). There is **no** permanent-delete endpoint in the
+  10.0.1 local API (`emptyTrash` was absent when probed). `tag-delete` in this
   skill removes a tag from one item via PATCH of the item's tag list — the
   library-wide `DELETE /api/users/0/tags?tag=…` route exists but is
   deliberately unused.
-- **Session progress.** `/connector/sessionProgress` does **not** exist in
-  Zotero 10.0.1 (404; falsified by probing and by the server source), so
+- **Session progress.** `/connector/sessionProgress` was absent in Zotero
+  10.0.1 (404 when probed, and not present in that version's server source), so
   `web-save` verifies each item through a pre-save key baseline and post-save
   local API read-back (`GET /api/users/0/items/top` or `/api/groups/<groupID>/items/top` with `?q=<title>&sort=dateAdded&direction=asc&limit=100&start=N`, a few retries). It excludes
   pre-existing keys and checks supplied URL/tags and exposed collection keys.
@@ -123,9 +129,13 @@ one at a time).
   lost save response keeps the session with `accepted:null` and `retry_safe:false`.
   Connector sessions are garbage-collected after ~10 minutes.
 - **Pagination.** The whole-library BibTeX export paginates:
-  `limit=100`, `start` stepping by 100, stopping when `Total-Results` says
-  `start >= total` (fallback when the header is missing: stop once a page
-  holds fewer than 100 entries). `inventory`, text search, and saved search
+  `limit=100`, `start` stepping by 100, stopping once the entries received so
+  far reach `Total-Results` (so an exact multiple of 100 costs no trailing
+  empty request; fallback when the header is missing: stop once a page holds
+  fewer than 100 entries). `EXPORT_PAGE_CEILING` (500 pages) is the hard stop
+  against a server that ignores `start`; reaching it with results still
+  outstanding is an error, never a silently truncated `.bib`.
+  `inventory`, text search, and saved search
   accept optional `--limit N`/`--start N` and make one windowed request.
   Web-save verification also paginates candidates (20-page cap), with incomplete
   results treated as unverified. Other list commands preserve their documented
@@ -142,8 +152,13 @@ one at a time).
   `status=None` plus the transport error instead of an HTTP code. HTTP 4xx/5xx
   keep their code and a short body excerpt; write-path 401/412/428/429 get
   authorize-specific guidance.
-  With `--json`, failure objects go to stderr with `ok:false` and an
-  `error.type`/`error.message` pair; success payloads are unchanged.
+  Every subcommand accepts `--json`. With it, failure objects go to stderr
+  with `ok:false` and an `error.type`/`error.message` pair (`usage_error` /
+  `command_failed` / `partial_result`), the prose the command printed first
+  (`Planned change:` blocks, `[warning]` lines) stays on stderr above that
+  object, and success payloads are unchanged on stdout. An unexpected
+  exception inside the tool also surfaces as a `command_failed` object
+  rather than a traceback.
 - **No Atom output.** `format=atom` → 501. The local API's `format=`
   parameter otherwise offers the full web-API export set: `json` (default),
   `bib` (HTML bibliography), `keys` (item keys, one per line), `versions`
@@ -159,12 +174,16 @@ one at a time).
   returns the listed items' children (attachments/notes have no
   `citation-key`). Hence the title-based join with per-item fallback. With
   Better BibTeX installed, `citation-key` is the BBT citekey.
+  `item-create --from-csljson` accordingly ignores `id`/`citation-key`
+  without listing them as unmapped, and passes `literal`/`raw` CSL dates
+  through as Zotero free-form dates.
 - **Better BibTeX.** Endpoints live on the main port (`/better-bibtex/cayw`
   with `?probe=true` for liveness, `/better-bibtex/json-rpc` for
-  `item.export`). BBT's json-rpc `item.search` is broken on BBT 9.0.63 ×
-  Zotero 10 (`ZoteroInvalidDataError`) — avoid it; searching goes
-  through the local API. `item.export` needs an open Zotero window (with
-  the window closed it fails with `-32603 … azp is null`); pinning is done
+  `item.export`). BBT's json-rpc `item.search` was observed failing with
+  `ZoteroInvalidDataError` on BBT 9.0.63 × Zotero 10.0.1 — this skill does not
+  use it; searching goes through the local API. `item.export` needs an open
+  Zotero window (observed: with the window closed it failed with
+  `-32603 … azp is null`); pinning is done
   by writing a `Citation Key: <key>` line into the item's Extra field.
   `/better-bibtex/export` answers 500 to naive GETs — use json-rpc.
   `cite` prefers the BBT citekey and BBT's export; if `item.export` is
@@ -204,7 +223,9 @@ one at a time).
   integration endpoints (`/connector/document/execCommand`, `/respond`,
   `/integration/macWordCommand`) are stateful document RPC and deliberately
   out of scope.
-- **Confirmed absent in Zotero 10.0.1** (absent endpoints — do not call or implement):
+- **Absent in Zotero 10.0.1** (404 when probed on that build — this skill
+  neither calls nor implements them; re-probe on newer builds before relying
+  on the absence):
   `/connector/sessionProgress`, `/connector/registerTranslators`,
   `/connector/citation`, `/connector/export`,
   `/connector/selectedTarget`, `/connector/targets`, `/exec/*`,

@@ -3,7 +3,7 @@ name: zotero
 description: "Search, export, cite, and maintain a local Zotero Desktop library via its local API and connector: items, collections, Better BibTeX citekeys, PDF annotations, full-text indexing, and web/file imports."
 license: MIT
 metadata:
-  version: "0.3.2"
+  version: "0.4.0"
 ---
 
 # Zotero Local Library
@@ -18,7 +18,7 @@ Resolve `<SKILL_ROOT>` to this skill's directory; rely on the CLI for port, pref
 
 ## Requirements language
 
-`MUST`, `MUST NOT`, `SHOULD`, and `MAY` carry BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) only when capitalized. Machine-parsed formats use ABNF ([RFC 5234](https://www.rfc-editor.org/rfc/rfc5234)) with `%s"..."` for case-sensitive literals ([RFC 7405](https://www.rfc-editor.org/rfc/rfc7405)); JSON tokens follow [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), and undefined non-terminals denote free text.
+`MUST`, `MUST NOT`, `SHOULD`, and `MAY` carry BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) only when capitalized. Machine-parsed output is JSON ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)); examples show the exact shape.
 
 ## Session preflight
 
@@ -30,7 +30,7 @@ Resolve `<SKILL_ROOT>` to this skill's directory; rely on the CLI for port, pref
    ```bash
    python3 "<SKILL_ROOT>/scripts/zotero.py" enable --restart
    ```
-   (`enable`/`disable` back up `prefs.js` with a timestamp before editing; restart waits up to ~15 s.)
+   (`enable`/`disable` back up `prefs.js` with a timestamp before editing and are no-ops — no rewrite, no backup — when the pref already has the requested value. With `--restart` they quit Zotero first and wait up to 8 s for it to shut down (a running Zotero flushes `prefs.js` on exit), rewrite the file, relaunch, and then poll the API for up to ~45 s; Zotero is typically ready within a few seconds. The JSON result reports `changed`, `restarted`, and `api_ready` separately — check `api_ready` before trusting the restart.)
 3. Structured CRUD writes require a one-time `authorize` ([`references/write-path.md`](references/write-path.md)); web capture (`web-detect` / `web-save`) and connector imports require no `authorize`.
 
 ## Attachment privacy boundary
@@ -41,14 +41,15 @@ Resolve `<SKILL_ROOT>` to this skill's directory; rely on the CLI for port, pref
 
 ## Command reference
 
-All list/search/citation commands accept `--json`; `inventory` and `search` support `--limit N` and `--start N`.
+Every subcommand accepts `--json` (write commands included, so a gated run fails with a JSON error instead of a usage error); `inventory` and `search` support `--limit N` and `--start N`.
 
 | Category | Commands |
 |---|---|
 | Readiness | `status`, `enable [--restart]`, `disable [--restart]`, `restart`, `probe` |
 | Read-only | `inventory [--include-children]`, `collections`, `tags`, `groups`, `searches`, `search <query>\|--saved KEY [--with-bibtex-keys]`, `children <item_key>`, `annotations [--item KEY\|--collection KEY] [--type T] [--tag T] [--limit N]`, `fulltext <att_key> [--out F]`, `file-url <att_key>` |
 | Export & cite | `export-bibtex [--item-key KEY] [--include-children] [--out F]`, `export-csljson [--collection KEY] [--limit N] [--out F]`, `sync-bib [--out references.bib] [--include-children]`, `citations [--style apa]`, `cite (--item-key KEY\|--query TEXT) (--tex F\|--markdown F) [--bib references.bib] [--marker S] [--no-bbt]`, `bbt-citekeys --item KEY… [--pin --yes]` |
-| Connector | `selected-target`, `import-bibtex (--file F\|--text S) [--session ID] --yes`, `import-ris (--file F\|--text S) [--session ID] --yes` |
+| Connector | `selected-target`, `import-bibtex (--file F\|--text S) [--session ID] --yes`, `import-ris (--file F\|--text S) [--session ID] --yes`, `web-detect --uri URL (--html-file F\|--html S) [--cookie S]`, `web-save --uri URL (--html-file F\|--html S) [--items JSON\|--items-file F] [--collection T] [--tags a,b] [--session ID] --yes` |
+| Write (local API; `authorize` once) | `authorize [--app-name NAME]`, `item-create (--fields JSON\|--from-csljson F) [--type T] [--collection KEY] [--tags a,b] --yes`, `item-update --item KEY --fields JSON --yes`, `item-delete --item KEY --yes`, `collection-create --name NAME [--parent KEY] --yes`, `collection-update --collection KEY [--name NAME] [--parent KEY\|--no-parent] --yes`, `collection-delete --collection KEY --yes`, `tag-delete --item KEY --tag NAME --yes`, `set-fulltext --item ATT_KEY (--text-file F\|--text S) [--pages N[/M]] --yes` |
 
 ### Common workflows
 
@@ -83,22 +84,17 @@ Keep both identifiers distinct and report both when citing:
 - **Item lists / searches:** Report title, creators, year, Zotero item key, and BibTeX key (when available).
 - **Exports / citations:** Report absolute output path + entry/item count (`bibtex_entries` / `entries` / `items`), or edited file, inserted citation, `.bib` path, and whether a new entry was added.
 - **Blocked states:** Name the exact stage (Zotero not installed / local API disabled / port 23119 unreachable / connector unavailable / no match / write unconfirmed).
-- **Error JSON on stderr (with `--json`):**
-  ```abnf
-  ; RFC 8259 tokens: ws, string; RFC 5234 Core Rule: DQUOTE (%x22)
-  err-json = "{" ws DQUOTE %s"ok" DQUOTE ws ":" ws %s"false" ws ","
-             ws DQUOTE %s"error" DQUOTE ws ":" ws "{"
-             ws DQUOTE %s"type" DQUOTE ws ":" ws DQUOTE err-type DQUOTE ws ","
-             ws DQUOTE %s"message" DQUOTE ws ":" ws string ws "}" ws "}"
-  err-type = %s"command_failed" / %s"partial_result" / %s"usage_error"
-  ; exit 1 = command_failed / partial_result, exit 2 = usage_error
+- **Error JSON on stderr (with `--json`):** every failure ends with one JSON object on stderr, for example
+  ```json
+  {"ok": false, "error": {"type": "command_failed", "message": "Refusing to create an item without confirmation: ..."}}
   ```
+  `error.type` is `usage_error` (exit 2 — argparse rejected the line, the message quotes its reason), `command_failed` (exit 1 — the command stopped with an error and did nothing partial), or `partial_result` (exit 1 — part of the work was done and the command's own payload on stdout says what, e.g. `web-save` with an unverified save or `bbt-citekeys --pin` with `pinned`/`failed` lists). Prose the command printed first (`Planned change:` blocks, `[warning]` lines) stays on stderr above that JSON line; stdout is never mixed with errors.
 
 ## Reference router
 
 | Need | Read |
 |---|---|
-| First structured write, `authorize`, item/collection/tag CRUD | [`references/write-path.md`](references/write-path.md) |
+| First structured write, `authorize`, item/collection/tag CRUD, `set-fulltext` | [`references/write-path.md`](references/write-path.md) |
 | URL capture (`web-detect`, `web-save`) | [`references/web-capture.md`](references/web-capture.md) |
 | Better BibTeX citekey pinning (`bbt-citekeys`) | [`references/better-bibtex.md`](references/better-bibtex.md) |
 | Annotations, parent items, `set-fulltext`, reindexing | [`references/reading-loop.md`](references/reading-loop.md) |

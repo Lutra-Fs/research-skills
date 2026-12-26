@@ -23,8 +23,10 @@ Usage:
     # Split body and references into two files (body.txt + full.txt)
     python3 latex_to_txt.py --split
 
-    # Custom section-heading prefixes for paragraph separation during line merging
-    python3 latex_to_txt.py --sections "Part A:" "Part B:" "References" "Appendix"
+    # Custom section-heading prefixes for paragraph separation during line merging.
+    # Repeat the flag or comma-separate; either form REPLACES the built-in heading list.
+    python3 latex_to_txt.py --sections "Part A:,Part B:,References,Appendix" draft.pdf
+    python3 latex_to_txt.py draft.pdf --sections "Part A:" --sections "Part B:"
 
 Outputs a single <stem>.clean.txt by default. With --split, writes
 <stem>.clean.body.txt (text up to References) and <stem>.clean.full.txt
@@ -53,22 +55,30 @@ DEFAULT_SECTION_MARKERS = [
     "Bibliography",
 ]
 
+# A visible hyphen joins the next line only when it ends a word fragment
+# ("state-of-" + "the-art"), never a spaced dash ("list -" + "second").
+_SPLIT_WORD = re.compile(r"[A-Za-z0-9]-$")
+
 
 def read_pdf(pdf_path: Path) -> str:
     """Extract text from PDF using pdftotext (no -layout, so text reflows)."""
     try:
-        raw = subprocess.check_output(
+        result = subprocess.run(
             ["pdftotext", str(pdf_path), "-"],
-            text=True,
-            stderr=subprocess.DEVNULL,
+            capture_output=True, check=False,
+            encoding="utf-8", errors="replace",
         )
     except FileNotFoundError:
         raise SystemExit(
             "pdftotext not found. Install poppler: brew install poppler"
         )
-    except subprocess.CalledProcessError as e:
-        raise SystemExit(f"pdftotext failed on {pdf_path}: {e}")
-    return raw
+    if result.returncode:
+        detail = " ".join((result.stderr or "").split())[:300]
+        raise SystemExit(
+            f"pdftotext failed on {pdf_path} (exit {result.returncode})"
+            + (f": {detail}" if detail else "")
+        )
+    return result.stdout
 
 
 def clean_artifacts(text: str) -> str:
@@ -88,7 +98,10 @@ def merge_broken_lines(text: str, section_markers: list[str] | None = None) -> s
 
     Heuristic: a line ending with a sentence terminator (.!?:;)) whose next
     non-blank line starts uppercase = paragraph break. Section markers are
-    always their own paragraph. Soft-hyphen line wraps are joined; visible
+    always their own paragraph. Soft-hyphen line wraps are joined. A visible
+    hyphen joins the next line only when it ends a word fragment (the character
+    before it is alphanumeric: "state-of-" + "the-art" -> "state-of-the-art");
+    a spaced dash ("list -" + "second") keeps its space, and other visible
     hyphens are preserved because they may be part of a compound word.
     """
     markers = section_markers or []
@@ -115,7 +128,7 @@ def merge_broken_lines(text: str, section_markers: list[str] | None = None) -> s
 
         if buf and buf[-1].endswith("\u00ad"):
             buf[-1] = buf[-1][:-1] + line
-        elif buf and buf[-1].endswith("-") and line[0].isalpha():
+        elif buf and _SPLIT_WORD.search(buf[-1]) and line[0].isalpha():
             buf[-1] += line
         else:
             buf.append(line)
@@ -196,10 +209,27 @@ def find_pdf(explicit: str | None) -> Path:
 
 def write_if_changed(out_path: Path, content: str, force: bool) -> bool:
     """Write only if content differs or force is set. Returns True if written."""
-    if not force and out_path.exists() and out_path.read_text() == content:
+    if not force and out_path.exists() and out_path.read_text(encoding="utf-8") == content:
         return False
-    out_path.write_text(content)
+    out_path.write_text(content, encoding="utf-8")
     return True
+
+
+def section_markers(values: list[str] | None) -> list[str]:
+    """Flatten repeated --sections flags and comma-separated prefixes into one list.
+
+    None means the flag was not given, so the built-in markers apply; an explicit
+    but empty value yields no markers (the flag always replaces the built-ins).
+    """
+    if values is None:
+        return DEFAULT_SECTION_MARKERS
+    markers: list[str] = []
+    for value in values:
+        for prefix in value.split(","):
+            prefix = prefix.strip()
+            if prefix:
+                markers.append(prefix)
+    return markers
 
 
 def main() -> int:
@@ -211,12 +241,13 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Overwrite even if unchanged")
     parser.add_argument("--split", action="store_true",
                         help="Write <stem>.clean.body.txt and .full.txt instead of .clean.txt")
-    parser.add_argument("--sections", nargs="*", default=None,
-                        help="Section-heading prefixes kept as standalone paragraphs")
+    parser.add_argument("--sections", action="append", default=None, metavar="PREFIX[,PREFIX...]",
+                        help="Section-heading prefix kept as a standalone paragraph; repeat the flag "
+                             "or comma-separate several prefixes. Replaces the built-in heading list")
     args = parser.parse_args()
 
     pdf = find_pdf(args.pdf)
-    markers = args.sections if args.sections is not None else DEFAULT_SECTION_MARKERS
+    markers = section_markers(args.sections)
 
     # Extract + post-process
     raw = read_pdf(pdf)
